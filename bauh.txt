@@ -1,0 +1,4069 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+local StarterGui = game:GetService("StarterGui")
+local CoreGui = game:GetService("CoreGui")
+local HttpService = game:GetService("HttpService")
+local VIM = game:GetService("VirtualInputManager")
+local TeleportService = game:GetService("TeleportService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local plr = Players.LocalPlayer
+local getgenv = getgenv or function() return _G end
+
+local execName = "Unknown"
+do
+    local ok, name = pcall(function()
+        if identifyexecutor then return (identifyexecutor()) end
+        if getexecutorname then return getexecutorname() end
+    end)
+    if ok and type(name) == "string" and name ~= "" then
+        local l = name:lower()
+        if l:find("delta") then execName = "Delta"
+        elseif l:find("xeno") then execName = "Xeno"
+        elseif l:find("synapse") then execName = "Synapse X"
+        elseif l:find("krnl") then execName = "Krnl"
+        elseif l:find("fluxus") then execName = "Fluxus"
+        else execName = name end
+    elseif syn then execName = "Synapse X"
+    elseif KRNL_LOADED then execName = "Krnl"
+    elseif fluxus then execName = "Fluxus"
+    elseif _XENO then execName = "Xeno" end
+end
+print("Bear [Alpha] Hub!: Executor detected → " .. execName)
+
+local liveCheck = {
+    fireclickdetector = type(fireclickdetector) == "function",
+    getconnections    = type(getconnections)    == "function",
+    setreadonly       = type(setreadonly)       == "function",
+    getsenv           = type(getsenv)           == "function",
+    getcustomasset    = type(getcustomasset)    == "function",
+    hookmetamethod    = type(hookmetamethod)    == "function",
+}
+
+local SUPPORTED = {
+    Delta = { all = true },
+    ["Synapse X"] = { fireclickdetector = true, getconnections = true, setreadonly = true, getsenv = true, hookmetamethod = true },
+    Krnl = { fireclickdetector = true, getconnections = true, setreadonly = true },
+    Xeno = { fireclickdetector = true, getcustomasset = true },
+    Fluxus = { fireclickdetector = true },
+}
+local execSupport = SUPPORTED[execName] or {}
+
+local function supports(feature)
+    if execSupport.all then return true end
+    if liveCheck[feature] then return true end
+    return execSupport[feature] == true
+end
+
+local featureLabels = {
+    { "getconnections", "Auto Sprint (getconnections)" },
+    { "setreadonly", "Infinite Stamina (setreadonly)" },
+    { "getsenv", "Infinite Stamina fallback (getsenv)" },
+    { "getcustomasset", "Custom Songs / Auto Quidz Farm (getcustomasset)" },
+    { "hookmetamethod", "Advanced AC hooks (hookmetamethod)" },
+}
+local warnings = {}
+for _, entry in ipairs(featureLabels) do
+    if not supports(entry[1]) then table.insert(warnings, entry[2]) end
+end
+
+local function notify(title, text)
+    for _ = 1, 5 do
+        if pcall(function() StarterGui:SetCore("SendNotification", { Title = title, Text = text }) end) then return end
+        task.wait(0.5)
+    end
+end
+
+task.spawn(function()
+    notify("Executor: " .. execName, execName == "Delta" and "Full compatibility! All features available." or "Some features may not work. Delta is recommended!")
+    if execName ~= "Delta" then
+        task.wait(0.5)
+        notify("Use Delta Executor!", "Delta is free and supports ALL B(A)UH features. Switch for the best experience.")
+    end
+    if #warnings > 0 then
+        task.wait(0.5)
+        notify("Unsupported on " .. execName, "Missing: " .. table.concat(warnings, ", "))
+        print("Bear [Alpha] Hub!: Unsupported on " .. execName .. " → " .. table.concat(warnings, ", "))
+    end
+end)
+
+if not fireclickdetector then
+    fireclickdetector = function() warn("Bear [Alpha] Hub!: fireclickdetector not available on " .. execName) end
+end
+if not getconnections then
+    getconnections = function()
+        warn("Bear [Alpha] Hub!: getconnections not available on " .. execName .. ", Auto Sprint will use the keyboard fallback.")
+        return {}
+    end
+end
+if not setreadonly then setreadonly = function() end end
+if not getsenv then getsenv = function() return {} end end
+if not getcustomasset then
+    getcustomasset = function()
+        warn("Bear [Alpha] Hub!: getcustomasset not available on " .. execName .. ", Custom Songs and Quidz Farm macros will not load.")
+        return ""
+    end
+end
+if not listfiles then listfiles = function() return {} end end
+if not setclipboard then
+    setclipboard = toclipboard or function() warn("Bear [Alpha] Hub!: setclipboard not available on " .. execName) end
+end
+if not writefile then writefile = function() warn("Bear [Alpha] Hub!: writefile not available") end end
+if not readfile then readfile = function() return nil end end
+if not isfile then isfile = function() return false end end
+if not isfolder then isfolder = function() return false end end
+if not makefolder then makefolder = function() end end
+
+local keyByValue = {}
+for _, item in ipairs(Enum.KeyCode:GetEnumItems()) do
+    keyByValue[item.Value] = item
+end
+
+local Input = {}
+
+function Input.key(keyCode, down)
+    pcall(function() VIM:SendKeyEvent(down, keyCode, false, game) end)
+end
+
+function Input.click(x, y)
+    task.spawn(function()
+        pcall(function()
+            VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+            task.wait(0.03)
+            VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        end)
+    end)
+end
+
+function Input.keyFromSaved(v)
+    if typeof(v) == "EnumItem" then return v end
+    if type(v) == "number" then return keyByValue[v] or Enum.KeyCode.Unknown end
+    local n = tonumber(v)
+    if n then return keyByValue[n] or Enum.KeyCode.Unknown end
+    local ok, item = pcall(function() return Enum.KeyCode[tostring(v)] end)
+    return ok and item or Enum.KeyCode.Unknown
+end
+
+local function serializeMacro(macro)
+    local out = {}
+    for _, e in ipairs(macro) do
+        local s = { type = e.type, time = e.time }
+        if e.keyCode then s.keyCode = e.keyCode.Value end
+        if e.position then s.position = { X = e.position.X, Y = e.position.Y, Z = e.position.Z } end
+        if e.cframe then s.cframe = { e.cframe:GetComponents() } end
+        out[#out + 1] = s
+    end
+    return out
+end
+
+local function deserializeMacro(list)
+    local out = {}
+    for _, s in ipairs(list) do
+        local e = { type = s.type, time = s.time }
+        if s.keyCode ~= nil then e.keyCode = Input.keyFromSaved(s.keyCode) end
+        if s.position then
+            e.position = Vector3.new(s.position.X or s.position[1] or 0, s.position.Y or s.position[2] or 0, s.position.Z or s.position[3] or 0)
+        end
+        if s.cframe and #s.cframe >= 12 then
+            e.cframe = CFrame.new(table.unpack(s.cframe, 1, 12))
+        end
+        out[#out + 1] = e
+    end
+    return out
+end
+
+local function makeDraggable(frame)
+    local dragging, dragStart, startPos
+    frame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    local conn = UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end)
+    frame.Destroying:Connect(function() conn:Disconnect() end)
+end
+
+local function statusWindow(guiName, titleText)
+    local old = plr.PlayerGui:FindFirstChild(guiName)
+    if old then old:Destroy() end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = guiName
+    gui.ResetOnSpawn = false
+    gui.Parent = plr.PlayerGui
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 250, 0, 100)
+    frame.Position = UDim2.new(0.5, -125, 0.05, 0)
+    frame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    frame.Active = true
+    frame.Parent = gui
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+    makeDraggable(frame)
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 30)
+    title.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    title.Text = titleText
+    title.TextColor3 = Color3.new(1, 1, 1)
+    title.Font = Enum.Font.SourceSansBold
+    title.TextSize = 16
+    title.Parent = frame
+    Instance.new("UICorner", title)
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -10, 0, 40)
+    label.Position = UDim2.new(0, 5, 0, 40)
+    label.BackgroundTransparency = 1
+    label.TextColor3 = Color3.new(1, 1, 1)
+    label.TextScaled = true
+    label.Text = "Idle"
+    label.Parent = frame
+
+    local minBtn = Instance.new("TextButton")
+    minBtn.Size = UDim2.new(0, 25, 0, 25)
+    minBtn.Position = UDim2.new(1, -30, 0, 2.5)
+    minBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+    minBtn.Text = "-"
+    minBtn.TextColor3 = Color3.new(1, 1, 1)
+    minBtn.Parent = frame
+    Instance.new("UICorner", minBtn)
+
+    local minimized = false
+    minBtn.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        frame:TweenSize(minimized and UDim2.new(0, 250, 0, 30) or UDim2.new(0, 250, 0, 100), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.2)
+        label.Visible = not minimized
+    end)
+
+    return gui, label
+end
+
+local musicSound = workspace:FindFirstChild("Music")
+if musicSound then
+    if not musicSound:FindFirstChildOfClass("EqualizerSoundEffect") then
+        local eq = Instance.new("EqualizerSoundEffect")
+        eq.Enabled = true
+        eq.HighGain = 0
+        eq.LowGain = 0
+        eq.MidGain = 0
+        eq.Parent = musicSound
+    end
+    if not musicSound:FindFirstChildOfClass("ReverbSoundEffect") then
+        local rv = Instance.new("ReverbSoundEffect")
+        rv.Enabled = false
+        rv.DecayTime = 0.1
+        rv.Density = 0
+        rv.DryLevel = 0
+        rv.WetLevel = 0
+        rv.Parent = musicSound
+    end
+else
+    warn("No sound instance named 'Music' found in Workspace!")
+end
+
+do
+    local changed = false
+    local function changeTitle(title)
+        if changed then return false end
+        local prompt = title.Parent
+        if prompt and prompt.Name == "Prompt" then
+            local rayfield = prompt.Parent
+            if rayfield and rayfield.Name == "Rayfield" then
+                title.Text = "Show B(A)UH"
+                changed = true
+                return true
+            end
+        end
+        return false
+    end
+
+    task.spawn(function()
+        task.wait(0.5)
+        for _, obj in CoreGui:GetDescendants() do
+            if obj:IsA("TextLabel") and obj.Name == "Title" and changeTitle(obj) then break end
+        end
+    end)
+
+    CoreGui.DescendantAdded:Connect(function(desc)
+        if desc:IsA("TextLabel") and desc.Name == "Title" then changeTitle(desc) end
+    end)
+end
+
+do
+    local playerGui = plr:WaitForChild("PlayerGui")
+
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "BAUHLoader"
+    screenGui.IgnoreGuiInset = true
+    screenGui.DisplayOrder = 999
+    screenGui.Parent = playerGui
+
+    local bg = Instance.new("Frame")
+    bg.Size = UDim2.new(1, 0, 1, 0)
+    bg.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+    bg.BorderSizePixel = 0
+    bg.Parent = screenGui
+
+    local logo = Instance.new("TextLabel")
+    logo.Size = UDim2.new(0, 300, 0, 80)
+    logo.Position = UDim2.new(0.5, -150, 0.5, -80)
+    logo.BackgroundTransparency = 1
+    logo.Text = "B(A)UH"
+    logo.Font = Enum.Font.GothamBold
+    logo.TextSize = 52
+    logo.TextColor3 = Color3.fromRGB(255, 255, 255)
+    logo.TextTransparency = 1
+    logo.Parent = bg
+
+    local subtitle = Instance.new("TextLabel")
+    subtitle.Size = UDim2.new(0, 300, 0, 30)
+    subtitle.Position = UDim2.new(0.5, -150, 0.5, -10)
+    subtitle.BackgroundTransparency = 1
+    subtitle.Text = "BEAR (Alpha) Ultimate Hub"
+    subtitle.Font = Enum.Font.Gotham
+    subtitle.TextSize = 16
+    subtitle.TextColor3 = Color3.fromRGB(180, 180, 180)
+    subtitle.TextTransparency = 1
+    subtitle.Parent = bg
+
+    local barBg = Instance.new("Frame")
+    barBg.Size = UDim2.new(0, 300, 0, 3)
+    barBg.Position = UDim2.new(0.5, -150, 0.5, 60)
+    barBg.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    barBg.BorderSizePixel = 0
+    barBg.BackgroundTransparency = 1
+    barBg.Parent = bg
+    Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
+
+    local barFill = Instance.new("Frame")
+    barFill.Size = UDim2.new(0, 0, 1, 0)
+    barFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    barFill.BorderSizePixel = 0
+    barFill.Parent = barBg
+    Instance.new("UICorner", barFill).CornerRadius = UDim.new(1, 0)
+
+    local status = Instance.new("TextLabel")
+    status.Size = UDim2.new(0, 300, 0, 20)
+    status.Position = UDim2.new(0.5, -150, 0.5, 72)
+    status.BackgroundTransparency = 1
+    status.Text = "Initializing..."
+    status.Font = Enum.Font.Gotham
+    status.TextSize = 12
+    status.TextColor3 = Color3.fromRGB(80, 80, 80)
+    status.TextTransparency = 1
+    status.Parent = bg
+
+    local function tween(obj, props, duration)
+        TweenService:Create(obj, TweenInfo.new(duration, Enum.EasingStyle.Exponential), props):Play()
+    end
+
+    task.wait(0.3)
+    tween(logo, { TextTransparency = 0 }, 0.8)
+    task.wait(0.15)
+    tween(subtitle, { TextTransparency = 0 }, 0.8)
+    task.wait(0.15)
+    tween(barBg, { BackgroundTransparency = 0 }, 0.5)
+    tween(status, { TextTransparency = 0 }, 0.5)
+
+    local loadingSteps = {
+        { text = "Loading modules...", progress = 0.3 },
+        { text = "Connecting to BEAR...", progress = 0.5 },
+        { text = "Loading features...", progress = 0.7 },
+        { text = "Ready!", progress = 1.0 },
+    }
+    for _, step in ipairs(loadingSteps) do
+        task.wait(0.4)
+        status.Text = step.text
+        tween(barFill, { Size = UDim2.new(step.progress, 0, 1, 0) }, 0.5)
+    end
+
+    task.wait(0.5)
+
+    tween(bg, { BackgroundTransparency = 1 }, 0.8)
+    for _, obj in ipairs(bg:GetChildren()) do
+        if obj:IsA("TextLabel") then tween(obj, { TextTransparency = 1 }, 0.5) end
+    end
+    tween(barBg, { BackgroundTransparency = 1 }, 0.5)
+
+    task.wait(0.9)
+    screenGui:Destroy()
+end
+
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+local Window = Rayfield:CreateWindow({
+    Name = "Bear [Alpha] Hub! (or BEAR (Alpha) Ultimate Hub)",
+    Icon = "terminal",
+    LoadingTitle = "Loading Bear Script...",
+    LoadingSubtitle = "by Lunarbrebeauty",
+    Theme = {
+        TextColor = Color3.fromRGB(255, 255, 255),
+        Background = Color3.fromRGB(10, 10, 10),
+        Topbar = Color3.fromRGB(15, 15, 15),
+        Shadow = Color3.fromRGB(5, 5, 5),
+        NotificationBackground = Color3.fromRGB(12, 12, 12),
+        NotificationActionsBackground = Color3.fromRGB(20, 20, 20),
+        TabBackground = Color3.fromRGB(20, 20, 20),
+        TabStroke = Color3.fromRGB(0, 255, 80),
+        TabBackgroundSelected = Color3.fromRGB(25, 25, 25),
+        TabTextColor = Color3.fromRGB(255, 60, 60),
+        SelectedTabTextColor = Color3.fromRGB(0, 255, 80),
+        ElementBackground = Color3.fromRGB(15, 15, 15),
+        ElementBackgroundHover = Color3.fromRGB(22, 22, 22),
+        SecondaryElementBackground = Color3.fromRGB(10, 10, 10),
+        ElementStroke = Color3.fromRGB(255, 40, 40),
+        SecondaryElementStroke = Color3.fromRGB(0, 200, 60),
+        SliderBackground = Color3.fromRGB(0, 80, 200),
+        SliderProgress = Color3.fromRGB(0, 150, 255),
+        SliderStroke = Color3.fromRGB(0, 200, 255),
+        ToggleBackground = Color3.fromRGB(15, 15, 15),
+        ToggleEnabled = Color3.fromRGB(0, 255, 80),
+        ToggleDisabled = Color3.fromRGB(255, 40, 40),
+        ToggleEnabledStroke = Color3.fromRGB(0, 255, 100),
+        ToggleDisabledStroke = Color3.fromRGB(255, 60, 60),
+        ToggleEnabledOuterStroke = Color3.fromRGB(0, 180, 60),
+        ToggleDisabledOuterStroke = Color3.fromRGB(180, 30, 30),
+        DropdownSelected = Color3.fromRGB(20, 20, 20),
+        DropdownUnselected = Color3.fromRGB(12, 12, 12),
+        InputBackground = Color3.fromRGB(12, 12, 12),
+        InputStroke = Color3.fromRGB(0, 150, 255),
+        PlaceholderColor = Color3.fromRGB(150, 150, 150),
+    },
+    DisableRayfieldPrompts = false,
+    DisableBuildWarnings = false,
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "bruhbdafhubbearhub",
+        FileName = "ConfigOne",
+    },
+    Discord = {
+        Enabled = true,
+        Invite = "BzNewkpwAc",
+        RememberJoins = true,
+    },
+    KeySystem = false,
+    KeySettings = {
+        Title = "Ez Key System",
+        Subtitle = "Key",
+        Note = "type 'bear' exactly, no ' ",
+        FileName = "Key",
+        SaveKey = true,
+        GrabKeyFromSite = false,
+        Key = { "bear" },
+    },
+})
+
+local function toast(content, icon, duration)
+    Rayfield:Notify({
+        Title = "Bear [Alpha] Hub!",
+        Content = content,
+        Duration = duration or 3,
+        Image = icon or "check",
+    })
+end
+
+toast("Script is now fully loaded!", "check", 2)
+
+local Tab = Window:CreateTab("Credits")
+
+Tab:CreateSection("Creator")
+Tab:CreateLabel("lunarbrebeauty AKA El_VireXus")
+
+Tab:CreateSection("Helpers")
+Tab:CreateLabel("Claude, The Researcher")
+Tab:CreateLabel("gagaogo heheheh")
+
+Tab:CreateSection("Community")
+Tab:CreateLabel("Underrated #0 BEAR Scripting Group")
+Tab:CreateButton({
+    Name = "Join Discord Server",
+    Callback = function()
+        setclipboard("https://discord.gg/ynNDw2TQjZ")
+        toast("Discord link copied to clipboard!")
+        print("Bear [Alpha] Hub!: Discord link copied✔")
+    end,
+})
+
+Tab:CreateSection("Date")
+Tab:CreateLabel("Created on Oct 1st 2025")
+
+Tab = Window:CreateTab("Main", "menu")
+
+Tab:CreateSection("Useful Scripts")
+
+Tab:CreateButton({
+    Name = "Nameless Admin Script",
+    Callback = function()
+        loadstring(game:HttpGet("https://rawscripts.net/raw/Universal-Script-Nameless-admin-reworked-75477"))()
+        toast("Tip: Try 'god' command and then try 'fly' command", "info", 5)
+        print("Bear [Alpha] Hub!: Nameless Admin Executed✔")
+    end,
+})
+
+Tab:CreateSlider({
+    Name = "FOV Changer",
+    Range = { 70, 120 },
+    Increment = 5,
+    Suffix = "FOV",
+    CurrentValue = 70,
+    Flag = "fovy",
+    Callback = function(Value)
+        workspace.CurrentCamera.FieldOfView = Value
+        print("Bear [Alpha] Hub!: FOV set to " .. Value .. "✔")
+    end,
+})
+
+Tab:CreateToggle({
+    Name = "Anti AFK",
+    CurrentValue = false,
+    Flag = "ToggleAntiAfk",
+    Callback = function(on)
+        if getgenv().BAUHAntiAfk then
+            getgenv().BAUHAntiAfk:Disconnect()
+            getgenv().BAUHAntiAfk = nil
+        end
+        if on then
+            local VU = game:GetService("VirtualUser")
+            getgenv().BAUHAntiAfk = plr.Idled:Connect(function()
+                VU:CaptureController()
+                VU:ClickButton2(Vector2.new())
+            end)
+        end
+    end,
+})
+
+local VOTE_POSITIONS = {
+    Vector3.new(115, 5, 39),
+    Vector3.new(104, 5, 42),
+    Vector3.new(89, 5, 38),
+    Vector3.new(79, 5, 39),
+}
+
+local function gameValues()
+    local share = ReplicatedStorage:FindFirstChild("Share")
+    return share and share:FindFirstChild("GameValues")
+end
+
+Tab:CreateToggle({
+    Name = "Auto Map Vote",
+    CurrentValue = false,
+    Flag = "ToggleAutoVote",
+    Callback = function(Value)
+        if Value then
+            getgenv().AutoVoteActive = true
+            task.spawn(function()
+                local hasVoted = false
+                while getgenv().AutoVoteActive do
+                    task.wait(0.8)
+                    local gv = gameValues()
+                    local gameNote = gv and gv:FindFirstChild("GameNote")
+                    if not gameNote then continue end
+
+                    if gameNote.Value == "Map Voting..." then
+                        if not hasVoted then
+                            hasVoted = true
+                            local pick = VOTE_POSITIONS[math.random(#VOTE_POSITIONS)]
+                            task.spawn(function()
+                                local char = plr.Character
+                                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                                if not hrp or not hum then return end
+
+                                hum:MoveTo(pick)
+                                local conn
+                                conn = hum.MoveToFinished:Connect(function()
+                                    conn:Disconnect()
+                                    toast("Auto Voted!", "check", 2)
+                                    print("Bear [Alpha] Hub!: Auto Map Vote Executed✔")
+                                end)
+
+                                while gameNote.Value == "Map Voting..." and getgenv().AutoVoteActive do
+                                    task.wait(0.5)
+                                end
+                                if conn.Connected then
+                                    conn:Disconnect()
+                                    hum:MoveTo(hrp.Position)
+                                end
+                            end)
+                        end
+                    else
+                        hasVoted = false
+                    end
+                end
+            end)
+            print("Bear [Alpha] Hub!: Auto Map Vote Activated✔")
+        else
+            getgenv().AutoVoteActive = false
+            local char = plr.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hum and hrp then hum:MoveTo(hrp.Position) end
+            print("Bear [Alpha] Hub!: Auto Map Vote Deactivated✔")
+        end
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Skin Changer",
+    Callback = function()
+        loadstring(game:HttpGet("https://pastebin.com/raw/MGbbCQCS"))()
+    end,
+})
+
+Tab:CreateToggle({
+    Name = "Anti Delay",
+    CurrentValue = false,
+    Flag = "ToggleAntiDelay",
+    Callback = function(Value)
+        if Value then
+            workspace.FallenPartsDestroyHeight = -math.huge
+            print("Bear [Alpha] Hub!: Anti Delay Activated✔")
+            toast("Anti Delay Active! FallenPartsDestroyHeight set to -inf")
+        else
+            workspace.FallenPartsDestroyHeight = -500
+            print("Bear [Alpha] Hub!: Anti Delay Deactivated✔")
+            toast("Anti Delay Disabled, reset to default", "x")
+        end
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Bypass Anticheat (this allows you to fly/fling and change your ws/jp, also execute this before executing Kill Survivors, IMPROVED)",
+    Callback = function()
+        loadstring(game:HttpGet("https://pastebin.com/raw/7QhAURp2"))()
+        print("Bear [Alpha] Hub!: Anticheat Removed✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "OP Fling GUI",
+    Callback = function()
+        loadstring(game:HttpGet("https://pastebin.com/raw/4nYEdANe"))()
+        print("Bear [Alpha] Hub!: Fling GUI Loaded✔")
+    end,
+})
+
+local perfBackup = nil
+
+Tab:CreateToggle({
+    Name = "Performance Cleaner",
+    CurrentValue = false,
+    Flag = "TogglePerformanceCleaner",
+    Callback = function(Value)
+        if Value then
+            if perfBackup then return end
+            perfBackup = {
+                emitters = {}, decals = {}, shadows = {},
+                globalShadows = Lighting.GlobalShadows, fogEnd = Lighting.FogEnd,
+            }
+            pcall(function() perfBackup.quality = settings().Rendering.QualityLevel end)
+
+            local n = 0
+            for _, v in ipairs(workspace:GetDescendants()) do
+                pcall(function()
+                    if v:IsA("ParticleEmitter") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") then
+                        if v.Enabled then perfBackup.emitters[v] = true; v.Enabled = false end
+                    elseif v:IsA("Decal") or v:IsA("Texture") then
+                        perfBackup.decals[v] = v.Transparency
+                        v.Transparency = 1
+                    elseif v:IsA("BasePart") and v.CastShadow then
+                        perfBackup.shadows[v] = true
+                        v.CastShadow = false
+                    end
+                end)
+                n += 1
+                if n % 2000 == 0 then task.wait() end
+            end
+
+            Lighting.GlobalShadows = false
+            Lighting.FogEnd = 100000
+            pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+            print("Bear [Alpha] Hub!: Performance Cleaner Enabled✔")
+        else
+            if not perfBackup then return end
+            for v in pairs(perfBackup.emitters) do pcall(function() v.Enabled = true end) end
+            for v, t in pairs(perfBackup.decals) do pcall(function() v.Transparency = t end) end
+            for v in pairs(perfBackup.shadows) do pcall(function() v.CastShadow = true end) end
+            Lighting.GlobalShadows = perfBackup.globalShadows
+            Lighting.FogEnd = perfBackup.fogEnd
+            pcall(function() settings().Rendering.QualityLevel = perfBackup.quality or Enum.QualityLevel.Automatic end)
+            perfBackup = nil
+            print("Bear [Alpha] Hub!: Performance Cleaner Disabled✔")
+        end
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Macro Recorder",
+    Callback = function()
+        if plr.PlayerGui:FindFirstChild("MacroRecorder") then return end
+
+        local char = plr.Character or plr.CharacterAdded:Wait()
+        local hrp = char:WaitForChild("HumanoidRootPart")
+
+        local recording, replaying = false, false
+        local macros, currentMacro = {}, {}
+        local selectedMacro = nil
+        local recordStart = 0
+        local inputConns = {}
+
+        local screenGui = Instance.new("ScreenGui")
+        screenGui.Name = "MacroRecorder"
+        screenGui.ResetOnSpawn = false
+        screenGui.DisplayOrder = 999
+        screenGui.IgnoreGuiInset = true
+        screenGui.Parent = plr.PlayerGui
+
+        local mainFrame = Instance.new("Frame")
+        mainFrame.Size = UDim2.new(0, 300, 0, 440)
+        mainFrame.Position = UDim2.new(0.5, -150, 0.2, 0)
+        mainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
+        mainFrame.BorderSizePixel = 0
+        mainFrame.Active = true
+        mainFrame.Parent = screenGui
+        Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
+        makeDraggable(mainFrame)
+
+        local titleBar = Instance.new("Frame")
+        titleBar.Size = UDim2.new(1, 0, 0, 38)
+        titleBar.BackgroundColor3 = Color3.fromRGB(12, 12, 20)
+        titleBar.BorderSizePixel = 0
+        titleBar.Parent = mainFrame
+        Instance.new("UICorner", titleBar).CornerRadius = UDim.new(0, 12)
+
+        local titleLabel = Instance.new("TextLabel")
+        titleLabel.Size = UDim2.new(1, -40, 1, 0)
+        titleLabel.Position = UDim2.new(0, 10, 0, 0)
+        titleLabel.BackgroundTransparency = 1
+        titleLabel.Text = "🎥 Macro Recorder"
+        titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        titleLabel.TextSize = 14
+        titleLabel.Font = Enum.Font.GothamBold
+        titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+        titleLabel.Parent = titleBar
+
+        local minimizeBtn = Instance.new("TextButton")
+        minimizeBtn.Size = UDim2.new(0, 28, 0, 28)
+        minimizeBtn.Position = UDim2.new(1, -32, 0, 5)
+        minimizeBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
+        minimizeBtn.Text = "-"
+        minimizeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        minimizeBtn.TextSize = 18
+        minimizeBtn.Font = Enum.Font.GothamBold
+        minimizeBtn.Parent = titleBar
+        Instance.new("UICorner", minimizeBtn).CornerRadius = UDim.new(0, 6)
+
+        local content = Instance.new("Frame")
+        content.Size = UDim2.new(1, -16, 1, -48)
+        content.Position = UDim2.new(0, 8, 0, 44)
+        content.BackgroundTransparency = 1
+        content.Parent = mainFrame
+
+        local layout = Instance.new("UIListLayout")
+        layout.Padding = UDim.new(0, 6)
+        layout.SortOrder = Enum.SortOrder.LayoutOrder
+        layout.Parent = content
+
+        local function makeBtn(text, color, order)
+            local btn = Instance.new("TextButton")
+            btn.Size = UDim2.new(1, 0, 0, 36)
+            btn.BackgroundColor3 = color
+            btn.Text = text
+            btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            btn.TextSize = 13
+            btn.Font = Enum.Font.GothamBold
+            btn.LayoutOrder = order
+            btn.Parent = content
+            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+            return btn
+        end
+
+        local function makeLabel(text, order)
+            local lbl = Instance.new("TextLabel")
+            lbl.Size = UDim2.new(1, 0, 0, 20)
+            lbl.BackgroundTransparency = 1
+            lbl.Text = text
+            lbl.TextColor3 = Color3.fromRGB(180, 180, 180)
+            lbl.TextSize = 12
+            lbl.Font = Enum.Font.Gotham
+            lbl.TextXAlignment = Enum.TextXAlignment.Left
+            lbl.LayoutOrder = order
+            lbl.Parent = content
+            return lbl
+        end
+
+        local statusLabel = makeLabel("Status: Idle", 1)
+        statusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+
+        local recordBtn = makeBtn("⏺ Record", Color3.fromRGB(200, 50, 50), 2)
+        local stopBtn = makeBtn("⏹ Stop", Color3.fromRGB(80, 80, 80), 3)
+        local replayBtn = makeBtn("▶ Replay", Color3.fromRGB(50, 160, 80), 4)
+
+        local nameInput = Instance.new("TextBox")
+        nameInput.Size = UDim2.new(1, 0, 0, 34)
+        nameInput.BackgroundColor3 = Color3.fromRGB(28, 28, 42)
+        nameInput.Text = ""
+        nameInput.PlaceholderText = "Macro name..."
+        nameInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+        nameInput.TextSize = 12
+        nameInput.Font = Enum.Font.Gotham
+        nameInput.LayoutOrder = 5
+        nameInput.Parent = content
+        Instance.new("UICorner", nameInput).CornerRadius = UDim.new(0, 8)
+
+        local saveBtn = makeBtn("💾 Save Macro", Color3.fromRGB(50, 120, 200), 6)
+        local exportBtn = makeBtn("📤 Export Macro", Color3.fromRGB(100, 60, 180), 7)
+
+        makeLabel("Saved Macros:", 8)
+
+        local dropdown = Instance.new("TextButton")
+        dropdown.Size = UDim2.new(1, 0, 0, 34)
+        dropdown.BackgroundColor3 = Color3.fromRGB(28, 28, 42)
+        dropdown.Text = "Select macro..."
+        dropdown.TextColor3 = Color3.fromRGB(200, 200, 200)
+        dropdown.TextSize = 12
+        dropdown.Font = Enum.Font.Gotham
+        dropdown.LayoutOrder = 9
+        dropdown.Parent = content
+        Instance.new("UICorner", dropdown).CornerRadius = UDim.new(0, 8)
+
+        local loadBtn = makeBtn("📂 Load & Replay", Color3.fromRGB(180, 120, 30), 10)
+
+        local dropList = Instance.new("Frame")
+        dropList.Size = UDim2.new(1, 0, 0, 0)
+        dropList.Position = UDim2.new(0, 0, 0, 380)
+        dropList.BackgroundColor3 = Color3.fromRGB(22, 22, 35)
+        dropList.BorderSizePixel = 0
+        dropList.ClipsDescendants = true
+        dropList.ZIndex = 10
+        dropList.Parent = mainFrame
+        Instance.new("UICorner", dropList).CornerRadius = UDim.new(0, 8)
+
+        local dropLayout = Instance.new("UIListLayout")
+        dropLayout.SortOrder = Enum.SortOrder.LayoutOrder
+        dropLayout.Parent = dropList
+
+        local dropOpen = false
+
+        local function refreshDropdown()
+            for _, c in ipairs(dropList:GetChildren()) do
+                if c:IsA("TextButton") then c:Destroy() end
+            end
+
+            pcall(function()
+                for _, filePath in ipairs(listfiles("")) do
+                    local name = filePath:match("macro_(.+)%.json$")
+                    if name and not macros[name] then macros[name] = {} end
+                end
+            end)
+
+            local count = 0
+            for name in pairs(macros) do
+                count += 1
+                local item = Instance.new("TextButton")
+                item.Size = UDim2.new(1, 0, 0, 30)
+                item.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+                item.Text = name
+                item.TextColor3 = Color3.fromRGB(220, 220, 220)
+                item.TextSize = 12
+                item.Font = Enum.Font.Gotham
+                item.ZIndex = 11
+                item.Parent = dropList
+
+                item.MouseButton1Click:Connect(function()
+                    selectedMacro = name
+                    dropdown.Text = name
+                    dropList.Size = UDim2.new(1, 0, 0, 0)
+                    dropOpen = false
+                end)
+            end
+
+            dropList.Size = dropOpen and UDim2.new(1, 0, 0, count * 30) or UDim2.new(1, 0, 0, 0)
+        end
+
+        dropdown.MouseButton1Click:Connect(function()
+            dropOpen = not dropOpen
+            refreshDropdown()
+        end)
+
+        local function startRecording()
+            if recording or replaying then return end
+            recording = true
+            currentMacro = {}
+            recordStart = tick()
+
+            statusLabel.Text = "Status: 🔴 Recording..."
+            statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+            recordBtn.BackgroundColor3 = Color3.fromRGB(120, 30, 30)
+
+            table.insert(inputConns, RunService.Heartbeat:Connect(function()
+                if not recording then return end
+                char = plr.Character
+                hrp = char and char:FindFirstChild("HumanoidRootPart")
+                if not hrp then return end
+                table.insert(currentMacro, {
+                    type = "move",
+                    time = tick() - recordStart,
+                    position = hrp.Position,
+                    cframe = hrp.CFrame,
+                })
+            end))
+
+            table.insert(inputConns, UserInputService.InputBegan:Connect(function(input)
+                if not recording then return end
+                if input.UserInputType == Enum.UserInputType.Keyboard then
+                    table.insert(currentMacro, { type = "keydown", time = tick() - recordStart, keyCode = input.KeyCode })
+                elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    table.insert(currentMacro, { type = "click", time = tick() - recordStart, position = input.Position })
+                end
+            end))
+
+            table.insert(inputConns, UserInputService.InputEnded:Connect(function(input)
+                if not recording then return end
+                if input.UserInputType == Enum.UserInputType.Keyboard then
+                    table.insert(currentMacro, { type = "keyup", time = tick() - recordStart, keyCode = input.KeyCode })
+                end
+            end))
+
+            print("Bear [Alpha] Hub!: Recording started✔")
+        end
+
+        local function stopRecording()
+            if not recording then return end
+            recording = false
+            for _, conn in ipairs(inputConns) do conn:Disconnect() end
+            inputConns = {}
+
+            statusLabel.Text = "Status: ⏹ Stopped (" .. #currentMacro .. " events)"
+            statusLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+            recordBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+            print("Bear [Alpha] Hub!: Recording stopped, " .. #currentMacro .. " events captured✔")
+        end
+
+        local function stopReplay()
+            replaying = false
+            statusLabel.Text = "Status: Idle"
+            statusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+            replayBtn.BackgroundColor3 = Color3.fromRGB(50, 160, 80)
+            print("Bear [Alpha] Hub!: Replay stopped✔")
+        end
+
+        local function replayMacro(macro)
+            if replaying or recording then return end
+            if not macro or #macro == 0 then
+                print("Bear [Alpha] Hub!: No macro to replay!")
+                return
+            end
+
+            replaying = true
+            statusLabel.Text = "Status: ▶ Replaying..."
+            statusLabel.TextColor3 = Color3.fromRGB(80, 255, 80)
+            replayBtn.BackgroundColor3 = Color3.fromRGB(30, 100, 50)
+
+            task.spawn(function()
+                local startTime = tick()
+                for _, event in ipairs(macro) do
+                    if not replaying then break end
+
+                    local waitTime = event.time - (tick() - startTime)
+                    if waitTime > 0 then task.wait(waitTime) end
+                    if not replaying then break end
+
+                    if event.type == "move" then
+                        local c = plr.Character
+                        local root = c and c:FindFirstChild("HumanoidRootPart")
+                        if root and event.cframe then root.CFrame = event.cframe end
+                    elseif event.type == "keydown" then
+                        Input.key(event.keyCode, true)
+                    elseif event.type == "keyup" then
+                        Input.key(event.keyCode, false)
+                    elseif event.type == "click" and event.position then
+                        Input.click(event.position.X, event.position.Y)
+                    end
+                end
+                if replaying then stopReplay() end
+            end)
+
+            print("Bear [Alpha] Hub!: Replay started✔")
+        end
+
+        local function saveMacro()
+            if #currentMacro == 0 then
+                print("Bear [Alpha] Hub!: Nothing recorded to save!")
+                return
+            end
+
+            local name = nameInput.Text ~= "" and nameInput.Text or ("Macro_" .. os.time())
+            macros[name] = currentMacro
+            selectedMacro = name
+            dropdown.Text = name
+
+            pcall(function()
+                writefile("macro_" .. name .. ".json", HttpService:JSONEncode(serializeMacro(currentMacro)))
+            end)
+
+            statusLabel.Text = "Status: 💾 Saved: " .. name
+            statusLabel.TextColor3 = Color3.fromRGB(100, 200, 255)
+            refreshDropdown()
+            print("Bear [Alpha] Hub!: Macro saved as '" .. name .. "'✔")
+        end
+
+        local function loadMacro()
+            if not selectedMacro then
+                print("Bear [Alpha] Hub!: No macro selected!")
+                return
+            end
+
+            local cached = macros[selectedMacro]
+            if cached and #cached > 0 then
+                currentMacro = cached
+                replayMacro(currentMacro)
+                return
+            end
+
+            local ok, err = pcall(function()
+                local decoded = HttpService:JSONDecode(readfile("macro_" .. selectedMacro .. ".json"))
+                local restored = deserializeMacro(decoded)
+                macros[selectedMacro] = restored
+                currentMacro = restored
+            end)
+            if ok then
+                print("Bear [Alpha] Hub!: Macro loaded from file✔")
+                replayMacro(currentMacro)
+            else
+                warn("Bear [Alpha] Hub!: could not load macro: " .. tostring(err))
+            end
+        end
+
+        local function exportMacro()
+            if #currentMacro == 0 then
+                print("Bear [Alpha] Hub!: Nothing to export!")
+                return
+            end
+            local ok, err = pcall(function()
+                setclipboard(HttpService:JSONEncode(serializeMacro(currentMacro)))
+            end)
+            if ok then
+                statusLabel.Text = "Status: 📤 Exported to clipboard!"
+                statusLabel.TextColor3 = Color3.fromRGB(180, 100, 255)
+                print("Bear [Alpha] Hub!: Macro exported to clipboard✔")
+            else
+                warn("Bear [Alpha] Hub!: export failed: " .. tostring(err))
+            end
+        end
+
+        recordBtn.MouseButton1Click:Connect(startRecording)
+        stopBtn.MouseButton1Click:Connect(function()
+            if recording then stopRecording() elseif replaying then stopReplay() end
+        end)
+        replayBtn.MouseButton1Click:Connect(function() replayMacro(currentMacro) end)
+        saveBtn.MouseButton1Click:Connect(saveMacro)
+        loadBtn.MouseButton1Click:Connect(loadMacro)
+        exportBtn.MouseButton1Click:Connect(exportMacro)
+
+        local minimized = false
+        minimizeBtn.MouseButton1Click:Connect(function()
+            minimized = not minimized
+            content.Visible = not minimized
+            dropList.Visible = not minimized
+            mainFrame.Size = minimized and UDim2.new(0, 300, 0, 44) or UDim2.new(0, 300, 0, 440)
+            minimizeBtn.Text = minimized and "+" or "-"
+        end)
+
+        print("Bear [Alpha] Hub!: Macro Recorder Loaded✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Server Hop (1-10 players)",
+    Callback = function()
+        local placeId = game.PlaceId
+
+        local ok, response = pcall(request, {
+            Url = "https://games.roblox.com/v1/games/" .. placeId .. "/servers/Public?sortOrder=Asc&limit=100",
+            Method = "GET",
+        })
+
+        if not ok or response.StatusCode ~= 200 then
+            toast("Failed to fetch servers", "x")
+            return
+        end
+
+        local servers = HttpService:JSONDecode(response.Body).data
+        for _, server in ipairs(servers) do
+            if server.playing >= 1
+                and server.playing <= 10
+                and server.playing < server.maxPlayers
+                and server.id ~= game.JobId then
+                toast("Hopping to server with " .. server.playing .. " players", "check")
+                TeleportService:TeleportToPlaceInstance(placeId, server.id, plr)
+                return
+            end
+        end
+
+        toast("No suitable servers found", "x")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Auto Quidz Farm (no teleport)",
+    Callback = function()
+        if plr.PlayerGui:FindFirstChild("QuidzFarmGui") then return end
+
+        local MACRO_URL = "https://files.catbox.moe/wlbhu2.json"
+        local MACRO_FILE = "wlbhu2.json"
+        local macro = nil
+
+        local function loadMacro()
+            if not isfile(MACRO_FILE) then
+                print("Bear [Alpha] Hub!: Downloading macro from catbox...")
+                local ok, result = pcall(function() return game:HttpGet(MACRO_URL) end)
+                if not ok then
+                    print("Bear [Alpha] Hub!: Download failed!")
+                    return false
+                end
+                writefile(MACRO_FILE, result)
+                print("Bear [Alpha] Hub!: Saved as " .. MACRO_FILE .. "✔")
+            else
+                print("Bear [Alpha] Hub!: Found local file " .. MACRO_FILE .. "✔")
+            end
+
+            local ok2, data = pcall(function() return HttpService:JSONDecode(readfile(MACRO_FILE)) end)
+            if ok2 and data then
+                macro = data
+                print("Bear [Alpha] Hub!: Macro loaded — " .. #macro .. " events✔")
+                return true
+            end
+
+            print("Bear [Alpha] Hub!: Failed to parse macro!")
+            return false
+        end
+
+        getgenv().QuidzFarmActive = false
+
+        local function replayMacroOnce()
+            if not macro or #macro == 0 then return end
+            local startTime = tick()
+
+            for _, event in ipairs(macro) do
+                if not getgenv().QuidzFarmActive then return end
+
+                local char = plr.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                if not hrp then task.wait(0.1); continue end
+
+                local waitTime = event.time - (tick() - startTime)
+                if waitTime > 0 then task.wait(waitTime) end
+                if not getgenv().QuidzFarmActive then return end
+
+                if event.type == "move" then
+                    local c = event.cframe
+                    local p = event.position
+                    if type(c) == "table" and #c >= 12 then
+                        hrp.CFrame = CFrame.new(table.unpack(c, 1, 12))
+                    elseif type(p) == "table" then
+                        hrp.CFrame = CFrame.new(p.X or p[1] or 0, p.Y or p[2] or 0, p.Z or p[3] or 0)
+                    end
+                elseif event.type == "keydown" then
+                    Input.key(Input.keyFromSaved(event.keyCode), true)
+                elseif event.type == "keyup" then
+                    Input.key(Input.keyFromSaved(event.keyCode), false)
+                elseif event.type == "click" and type(event.position) == "table" then
+                    local p = event.position
+                    Input.click(p.X or p[1] or 0, p.Y or p[2] or 0)
+                end
+            end
+        end
+
+        local function startFarm()
+            if not macro then return end
+            getgenv().QuidzFarmActive = true
+            task.spawn(function()
+                while getgenv().QuidzFarmActive do
+                    replayMacroOnce()
+                    if getgenv().QuidzFarmActive then task.wait(0.05) end
+                end
+                print("Bear [Alpha] Hub!: Farm stopped✔")
+            end)
+        end
+
+        local screenGui = Instance.new("ScreenGui")
+        screenGui.Name = "QuidzFarmGui"
+        screenGui.ResetOnSpawn = false
+        screenGui.DisplayOrder = 999
+        screenGui.IgnoreGuiInset = true
+        screenGui.Parent = plr.PlayerGui
+
+        local mainFrame = Instance.new("Frame")
+        mainFrame.Size = UDim2.new(0, 240, 0, 135)
+        mainFrame.Position = UDim2.new(0.5, -120, 0.15, 0)
+        mainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
+        mainFrame.BorderSizePixel = 0
+        mainFrame.Active = true
+        mainFrame.Parent = screenGui
+        Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 14)
+        makeDraggable(mainFrame)
+
+        local titleBar = Instance.new("Frame")
+        titleBar.Size = UDim2.new(1, 0, 0, 38)
+        titleBar.BackgroundColor3 = Color3.fromRGB(12, 12, 22)
+        titleBar.BorderSizePixel = 0
+        titleBar.Parent = mainFrame
+        Instance.new("UICorner", titleBar).CornerRadius = UDim.new(0, 14)
+
+        local titleLabel = Instance.new("TextLabel")
+        titleLabel.Size = UDim2.new(1, -44, 1, 0)
+        titleLabel.Position = UDim2.new(0, 12, 0, 0)
+        titleLabel.BackgroundTransparency = 1
+        titleLabel.Text = "🪙 Auto Quidz Farm"
+        titleLabel.TextColor3 = Color3.fromRGB(255, 220, 80)
+        titleLabel.TextSize = 13
+        titleLabel.Font = Enum.Font.GothamBold
+        titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+        titleLabel.Parent = titleBar
+
+        local minimizeBtn = Instance.new("TextButton")
+        minimizeBtn.Size = UDim2.new(0, 30, 0, 30)
+        minimizeBtn.Position = UDim2.new(1, -34, 0, 4)
+        minimizeBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 65)
+        minimizeBtn.Text = "−"
+        minimizeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        minimizeBtn.TextSize = 18
+        minimizeBtn.Font = Enum.Font.GothamBold
+        minimizeBtn.Parent = titleBar
+        Instance.new("UICorner", minimizeBtn).CornerRadius = UDim.new(0, 8)
+
+        local content = Instance.new("Frame")
+        content.Size = UDim2.new(1, -16, 1, -46)
+        content.Position = UDim2.new(0, 8, 0, 42)
+        content.BackgroundTransparency = 1
+        content.Parent = mainFrame
+
+        local statusLabel = Instance.new("TextLabel")
+        statusLabel.Size = UDim2.new(1, 0, 0, 20)
+        statusLabel.BackgroundTransparency = 1
+        statusLabel.Text = "Status: Loading macro..."
+        statusLabel.TextColor3 = Color3.fromRGB(160, 160, 160)
+        statusLabel.TextSize = 11
+        statusLabel.Font = Enum.Font.Gotham
+        statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+        statusLabel.Parent = content
+
+        local startBtn = Instance.new("TextButton")
+        startBtn.Size = UDim2.new(0.47, 0, 0, 40)
+        startBtn.Position = UDim2.new(0, 0, 0, 26)
+        startBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
+        startBtn.Text = "▶ Start"
+        startBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        startBtn.TextSize = 14
+        startBtn.Font = Enum.Font.GothamBold
+        startBtn.Parent = content
+        Instance.new("UICorner", startBtn).CornerRadius = UDim.new(0, 10)
+
+        local stopBtn = Instance.new("TextButton")
+        stopBtn.Size = UDim2.new(0.47, 0, 0, 40)
+        stopBtn.Position = UDim2.new(0.53, 0, 0, 26)
+        stopBtn.BackgroundColor3 = Color3.fromRGB(160, 45, 45)
+        stopBtn.Text = "⏹ Stop"
+        stopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        stopBtn.TextSize = 14
+        stopBtn.Font = Enum.Font.GothamBold
+        stopBtn.Parent = content
+        Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 10)
+
+        startBtn.MouseButton1Click:Connect(function()
+            if not macro or getgenv().QuidzFarmActive then return end
+            startBtn.BackgroundColor3 = Color3.fromRGB(30, 110, 55)
+            statusLabel.Text = "Status: 🟢 Farming..."
+            statusLabel.TextColor3 = Color3.fromRGB(80, 255, 100)
+            startFarm()
+        end)
+
+        stopBtn.MouseButton1Click:Connect(function()
+            getgenv().QuidzFarmActive = false
+            if macro then startBtn.BackgroundColor3 = Color3.fromRGB(50, 160, 80) end
+            statusLabel.Text = "Status: ⏹ Stopped"
+            statusLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+        end)
+
+        local minimized = false
+        minimizeBtn.MouseButton1Click:Connect(function()
+            minimized = not minimized
+            content.Visible = not minimized
+            mainFrame.Size = minimized and UDim2.new(0, 240, 0, 42) or UDim2.new(0, 240, 0, 135)
+            minimizeBtn.Text = minimized and "+" or "−"
+        end)
+
+        task.spawn(function()
+            if loadMacro() then
+                statusLabel.Text = "Status: Ready ✔ (" .. #macro .. " events)"
+                statusLabel.TextColor3 = Color3.fromRGB(100, 200, 255)
+                startBtn.BackgroundColor3 = Color3.fromRGB(50, 160, 80)
+            else
+                statusLabel.Text = "Status: ❌ Failed to load!"
+                statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+            end
+        end)
+
+        print("Bear [Alpha] Hub!: Auto Quidz Farm loaded✔")
+        notify("AFK Mode Warning", "Turn on AFK mode! If not, you'll get banned. If on, you're safe!")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Auto Quidz Farm (teleport)",
+    Callback = function()
+        if _G.AutoQuidzCollectorRunning then
+            notify("Script Already Running", "The Auto Quidz Collector is already running!")
+            return
+        end
+        _G.AutoQuidzCollectorRunning = true
+
+        local ScreenGui = Instance.new("ScreenGui")
+        ScreenGui.ResetOnSpawn = false
+        ScreenGui.Parent = CoreGui
+        ScreenGui.Destroying:Connect(function() _G.AutoQuidzCollectorRunning = false end)
+
+        local MainFrame = Instance.new("Frame")
+        MainFrame.Size = UDim2.new(0, 200, 0, 150)
+        MainFrame.Position = UDim2.new(0.5, -100, 0.1, 0)
+        MainFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+        MainFrame.BorderSizePixel = 2
+        MainFrame.Active = true
+        MainFrame.Parent = ScreenGui
+        makeDraggable(MainFrame)
+
+        local function makeLabel(text, y)
+            local l = Instance.new("TextLabel")
+            l.Size = UDim2.new(1, 0, 0, 25)
+            l.Position = UDim2.new(0, 0, 0, y)
+            l.Text = text
+            l.TextColor3 = Color3.new(1, 1, 1)
+            l.BackgroundColor3 = Color3.new(0.3, 0.3, 0.3)
+            l.Parent = MainFrame
+            return l
+        end
+
+        local Title = makeLabel("Auto Quidz Collector", 0)
+        Title.Size = UDim2.new(1, -50, 0, 25)
+        Title.BackgroundColor3 = Color3.new(0.2, 0.2, 0.2)
+        local QuidzCounter = makeLabel("Quidz Collected: 0", 30)
+        local LevelCounter = makeLabel("Level: 1", 60)
+
+        local function makeButton(text, y, bg)
+            local b = Instance.new("TextButton")
+            b.Size = UDim2.new(1, 0, 0, 30)
+            b.Position = UDim2.new(0, 0, 0, y)
+            b.Text = text
+            b.TextColor3 = Color3.new(1, 1, 1)
+            b.BackgroundColor3 = bg
+            b.Parent = MainFrame
+            return b
+        end
+
+        local StartButton = makeButton("Start", 90, Color3.fromRGB(0, 140, 0))
+        local StopButton = makeButton("Stop", 120, Color3.fromRGB(200, 0, 0))
+
+        local MinimizeButton = Instance.new("TextButton")
+        MinimizeButton.Size = UDim2.new(0, 50, 0, 25)
+        MinimizeButton.Position = UDim2.new(1, -50, 0, 0)
+        MinimizeButton.Text = "-"
+        MinimizeButton.TextColor3 = Color3.new(1, 1, 1)
+        MinimizeButton.BackgroundColor3 = Color3.new(0.8, 0.5, 0)
+        MinimizeButton.Parent = MainFrame
+
+        local collecting = false
+        local runId = 0
+        local quidzPosition = Vector3.new(408.13, 31.94, -26.91)
+        local quidzCollected = 0
+        local level = 1
+        local quidzPerLevel = 10
+        local quidzIncreaseAmount = 5
+        local interval = 9
+        local doubleQuidz = false
+
+        task.spawn(function()
+            local ok, owns = pcall(function()
+                return game:GetService("MarketplaceService"):UserOwnsGamePassAsync(plr.UserId, 6610211)
+            end)
+            doubleQuidz = ok and owns or false
+        end)
+
+        local function startCollecting()
+            if collecting then return end
+            collecting = true
+            runId += 1
+            local myRun = runId
+            task.spawn(function()
+                while collecting and runId == myRun do
+                    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                    if root then root.CFrame = CFrame.new(quidzPosition) end
+
+                    quidzCollected += doubleQuidz and quidzIncreaseAmount * 2 or quidzIncreaseAmount
+                    QuidzCounter.Text = "Quidz Collected: " .. quidzCollected
+                    if quidzCollected >= level * quidzPerLevel then
+                        level += 1
+                        LevelCounter.Text = "Level: " .. level
+                    end
+                    task.wait(interval)
+                end
+            end)
+        end
+
+        local minimized = false
+        MinimizeButton.MouseButton1Click:Connect(function()
+            minimized = not minimized
+            for _, child in ipairs(MainFrame:GetChildren()) do
+                if (child:IsA("TextButton") or child:IsA("TextLabel")) and child ~= MinimizeButton and child ~= Title then
+                    child.Visible = not minimized
+                end
+            end
+            MainFrame.Size = minimized and UDim2.new(0, 200, 0, 25) or UDim2.new(0, 200, 0, 150)
+        end)
+
+        StartButton.MouseButton1Click:Connect(startCollecting)
+        StopButton.MouseButton1Click:Connect(function() collecting = false end)
+
+        notify("AFK Mode Warning", "Turn on AFK mode! If not, you'll get banned. If on, you're safe!")
+        print("Bear [Alpha] Hub!: Auto Farm Script Executed✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Remove Whitey and Orange Whitey (Permanent and only in Lone House)",
+    Callback = function()
+        local found = false
+
+        local function destroyCreature(creature)
+            if creature.Name == "Creature" and creature.Parent and (creature.Parent.Name == "MazeSock" or creature.Parent.Name == "WhiteyKiller") then
+                local parent = creature.Parent
+                creature:Destroy()
+                found = true
+                parent.ChildAdded:Connect(function(child)
+                    if child.Name == "Creature" then
+                        child:Destroy()
+                        toast("Re-added Killers destroyed!", "trash-2")
+                        print("Bear [Alpha] Hub!: Re-added Killers destroyed!")
+                    end
+                end)
+            end
+        end
+
+        for _, descendant in ipairs(workspace:GetDescendants()) do
+            destroyCreature(descendant)
+        end
+
+        if found then
+            toast("Killers Models removed and persistence enabled!", "trash-2", 5)
+            print("Bear [Alpha] Hub!: Killers Models removed and persistence enabled✔")
+        else
+            toast("No Killers found in Workspace!", "alert-triangle")
+            print("Bear [Alpha] Hub!: No Killers found in Workspace!")
+        end
+    end,
+})
+
+Tab:CreateDivider()
+
+Tab:CreateSection("Lighting")
+
+local fbBackup, fbConns = nil, {}
+local FB_PROPS = {
+    Brightness = 1.4,
+    ClockTime = 13,
+    FogEnd = 1e9,
+    GlobalShadows = false,
+    OutdoorAmbient = Color3.fromRGB(160, 160, 160),
+    Ambient = Color3.fromRGB(150, 150, 150),
+    ExposureCompensation = -0.1,
+}
+
+Tab:CreateToggle({
+    Name = "Fullbright",
+    CurrentValue = false,
+    Flag = "ToggleFullbright",
+    Callback = function(Value)
+        if Value then
+            if fbBackup then return end
+            fbBackup = {}
+            for prop, target in pairs(FB_PROPS) do
+                fbBackup[prop] = Lighting[prop]
+                Lighting[prop] = target
+                table.insert(fbConns, Lighting:GetPropertyChangedSignal(prop):Connect(function()
+                    if Lighting[prop] ~= target then Lighting[prop] = target end
+                end))
+            end
+            print("Bear [Alpha] Hub!: Fullbright Activated✔")
+        else
+            for _, c in ipairs(fbConns) do c:Disconnect() end
+            fbConns = {}
+            if fbBackup then
+                for prop, v in pairs(fbBackup) do Lighting[prop] = v end
+                fbBackup = nil
+            end
+            print("Bear [Alpha] Hub!: Fullbright Deactivated✔")
+        end
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Spectator Lighting Mode",
+    Callback = function()
+        Lighting.Brightness = 2
+        Lighting.ClockTime = 0
+        Lighting.FogEnd = 100000
+        Lighting.GlobalShadows = false
+        Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+        print("Bear [Alpha] Hub!: Spectator Lighting Activated✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Presets Changer",
+    Callback = function()
+        local playerGui = plr:WaitForChild("PlayerGui")
+        if playerGui:FindFirstChild("VisualEffectsGUI") then return end
+        local camera = workspace.CurrentCamera
+
+        local cfg = {
+            brightness = 0,
+            contrast = 0,
+            saturation = 0,
+            blur = 0,
+            worldMode = "Normal",
+            povMode = "Normal",
+            guiPosition = UDim2.new(0.5, -200, 0.5, -250),
+            minimized = false,
+            glitchRotationApplied = false,
+        }
+
+        local screenGui = Instance.new("ScreenGui")
+        screenGui.Name = "VisualEffectsGUI"
+        screenGui.ResetOnSpawn = false
+        screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        screenGui.Parent = playerGui
+
+        local mainFrame = Instance.new("Frame")
+        mainFrame.Name = "MainFrame"
+        mainFrame.Size = UDim2.new(0, 400, 0, 500)
+        mainFrame.Position = cfg.guiPosition
+        mainFrame.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+        mainFrame.BorderSizePixel = 0
+        mainFrame.Active = true
+        mainFrame.Parent = screenGui
+        Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+        makeDraggable(mainFrame)
+
+        local titleBar = Instance.new("Frame")
+        titleBar.Name = "TitleBar"
+        titleBar.Size = UDim2.new(1, 0, 0, 40)
+        titleBar.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+        titleBar.BorderSizePixel = 0
+        titleBar.Parent = mainFrame
+        Instance.new("UICorner", titleBar).CornerRadius = UDim.new(0, 10)
+
+        local titleLabel = Instance.new("TextLabel")
+        titleLabel.Size = UDim2.new(1, -80, 1, 0)
+        titleLabel.Position = UDim2.new(0, 10, 0, 0)
+        titleLabel.BackgroundTransparency = 1
+        titleLabel.Text = "Presets Changer"
+        titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        titleLabel.TextSize = 18
+        titleLabel.Font = Enum.Font.GothamBold
+        titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+        titleLabel.Parent = titleBar
+
+        local minimizeBtn = Instance.new("TextButton")
+        minimizeBtn.Name = "MinimizeBtn"
+        minimizeBtn.Size = UDim2.new(0, 30, 0, 30)
+        minimizeBtn.Position = UDim2.new(1, -35, 0, 5)
+        minimizeBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+        minimizeBtn.Text = "-"
+        minimizeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        minimizeBtn.TextSize = 20
+        minimizeBtn.Font = Enum.Font.GothamBold
+        minimizeBtn.Parent = titleBar
+        Instance.new("UICorner", minimizeBtn).CornerRadius = UDim.new(0, 6)
+
+        local contentFrame = Instance.new("ScrollingFrame")
+        contentFrame.Name = "ContentFrame"
+        contentFrame.Size = UDim2.new(1, -20, 1, -60)
+        contentFrame.Position = UDim2.new(0, 10, 0, 50)
+        contentFrame.BackgroundTransparency = 1
+        contentFrame.BorderSizePixel = 0
+        contentFrame.ScrollBarThickness = 6
+        contentFrame.CanvasSize = UDim2.new(0, 0, 0, 800)
+        contentFrame.Parent = mainFrame
+
+        local contentLayout = Instance.new("UIListLayout")
+        contentLayout.Padding = UDim.new(0, 10)
+        contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
+        contentLayout.Parent = contentFrame
+
+        local function createSection(name, parent, layoutOrder)
+            local section = Instance.new("Frame")
+            section.Name = name .. "Section"
+            section.Size = UDim2.new(1, 0, 0, 30)
+            section.BackgroundTransparency = 1
+            section.LayoutOrder = layoutOrder
+            section.Parent = parent
+
+            local label = Instance.new("TextLabel")
+            label.Size = UDim2.new(1, 0, 1, 0)
+            label.BackgroundTransparency = 1
+            label.Text = name
+            label.TextColor3 = Color3.fromRGB(150, 200, 255)
+            label.TextSize = 16
+            label.Font = Enum.Font.GothamBold
+            label.TextXAlignment = Enum.TextXAlignment.Left
+            label.Parent = section
+        end
+
+        local function createSlider(name, min, max, default, callback, parent, layoutOrder)
+            local sliderFrame = Instance.new("Frame")
+            sliderFrame.Name = name .. "Slider"
+            sliderFrame.Size = UDim2.new(1, 0, 0, 60)
+            sliderFrame.BackgroundTransparency = 1
+            sliderFrame.LayoutOrder = layoutOrder
+            sliderFrame.Parent = parent
+
+            local label = Instance.new("TextLabel")
+            label.Size = UDim2.new(1, 0, 0, 20)
+            label.BackgroundTransparency = 1
+            label.Text = name .. ": " .. default
+            label.TextColor3 = Color3.fromRGB(220, 220, 220)
+            label.TextSize = 14
+            label.Font = Enum.Font.Gotham
+            label.TextXAlignment = Enum.TextXAlignment.Left
+            label.Parent = sliderFrame
+
+            local sliderBg = Instance.new("Frame")
+            sliderBg.Size = UDim2.new(1, 0, 0, 25)
+            sliderBg.Position = UDim2.new(0, 0, 0, 25)
+            sliderBg.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+            sliderBg.BorderSizePixel = 0
+            sliderBg.Parent = sliderFrame
+            Instance.new("UICorner", sliderBg).CornerRadius = UDim.new(0, 6)
+
+            local sliderFill = Instance.new("Frame")
+            sliderFill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
+            sliderFill.BackgroundColor3 = Color3.fromRGB(100, 150, 255)
+            sliderFill.BorderSizePixel = 0
+            sliderFill.Parent = sliderBg
+            Instance.new("UICorner", sliderFill).CornerRadius = UDim.new(0, 6)
+
+            local dragging = false
+
+            local function updateSlider(input)
+                local pos = math.clamp((input.Position.X - sliderBg.AbsolutePosition.X) / sliderBg.AbsoluteSize.X, 0, 1)
+                local value = min + (max - min) * pos
+                sliderFill.Size = UDim2.new(pos, 0, 1, 0)
+                label.Text = name .. ": " .. math.floor(value * 10) / 10
+                callback(value)
+            end
+
+            sliderBg.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    dragging = true
+                    updateSlider(input)
+                end
+            end)
+            sliderBg.InputEnded:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    dragging = false
+                end
+            end)
+            UserInputService.InputChanged:Connect(function(input)
+                if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                    updateSlider(input)
+                end
+            end)
+        end
+
+        local function createButtonGroup(name, options, currentOption, callback, parent, layoutOrder)
+            local groupFrame = Instance.new("Frame")
+            groupFrame.Name = name .. "Group"
+            groupFrame.Size = UDim2.new(1, 0, 0, 80)
+            groupFrame.BackgroundTransparency = 1
+            groupFrame.LayoutOrder = layoutOrder
+            groupFrame.Parent = parent
+
+            local label = Instance.new("TextLabel")
+            label.Size = UDim2.new(1, 0, 0, 20)
+            label.BackgroundTransparency = 1
+            label.Text = name
+            label.TextColor3 = Color3.fromRGB(220, 220, 220)
+            label.TextSize = 14
+            label.Font = Enum.Font.Gotham
+            label.TextXAlignment = Enum.TextXAlignment.Left
+            label.Parent = groupFrame
+
+            local buttonsFrame = Instance.new("Frame")
+            buttonsFrame.Size = UDim2.new(1, 0, 0, 50)
+            buttonsFrame.Position = UDim2.new(0, 0, 0, 25)
+            buttonsFrame.BackgroundTransparency = 1
+            buttonsFrame.Parent = groupFrame
+
+            local buttonLayout = Instance.new("UIGridLayout")
+            buttonLayout.CellSize = UDim2.new(0, 85, 0, 35)
+            buttonLayout.CellPadding = UDim2.new(0, 5, 0, 5)
+            buttonLayout.SortOrder = Enum.SortOrder.LayoutOrder
+            buttonLayout.Parent = buttonsFrame
+
+            local buttons = {}
+            for i, option in ipairs(options) do
+                local btn = Instance.new("TextButton")
+                btn.Name = option
+                btn.BackgroundColor3 = option == currentOption and Color3.fromRGB(100, 150, 255) or Color3.fromRGB(45, 45, 55)
+                btn.Text = option
+                btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+                btn.TextSize = 12
+                btn.Font = Enum.Font.Gotham
+                btn.LayoutOrder = i
+                btn.Parent = buttonsFrame
+                Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+                buttons[option] = btn
+
+                btn.MouseButton1Click:Connect(function()
+                    for _, button in pairs(buttons) do button.BackgroundColor3 = Color3.fromRGB(45, 45, 55) end
+                    btn.BackgroundColor3 = Color3.fromRGB(100, 150, 255)
+                    callback(option)
+                end)
+            end
+            return buttons
+        end
+
+        local colorCorrection = Instance.new("ColorCorrectionEffect")
+        colorCorrection.Name = "CustomColorCorrection"
+        colorCorrection.Parent = Lighting
+
+        local bloom = Instance.new("BloomEffect")
+        bloom.Name = "CustomBloom"
+        bloom.Intensity = 0
+        bloom.Size = 24
+        bloom.Threshold = 2
+        bloom.Parent = Lighting
+
+        local blur = Instance.new("BlurEffect")
+        blur.Name = "CustomBlur"
+        blur.Size = 0
+        blur.Parent = Lighting
+
+        local sunRays = Instance.new("SunRaysEffect")
+        sunRays.Name = "CustomSunRays"
+        sunRays.Intensity = 0
+        sunRays.Spread = 1
+        sunRays.Parent = Lighting
+
+        local function applyEffects()
+            colorCorrection.Brightness = cfg.brightness / 100
+            colorCorrection.Contrast = cfg.contrast / 100
+            colorCorrection.Saturation = cfg.saturation / 100
+            blur.Size = cfg.blur
+
+            if cfg.worldMode == "Monochromatic" then
+                colorCorrection.Saturation = -1
+                colorCorrection.TintColor = Color3.fromRGB(255, 255, 255)
+            elseif cfg.worldMode == "Saturatic" then
+                colorCorrection.Saturation = 0.5
+                colorCorrection.TintColor = Color3.fromRGB(255, 255, 255)
+            elseif cfg.worldMode == "Glitchic" then
+                if not cfg.glitchRotationApplied then
+                    camera.CFrame = camera.CFrame * CFrame.Angles(0, math.rad(10), 0)
+                    cfg.glitchRotationApplied = true
+                end
+                local glitchColors = {
+                    Color3.fromRGB(255, 100, 255),
+                    Color3.fromRGB(100, 255, 255),
+                    Color3.fromRGB(255, 255, 100),
+                }
+                colorCorrection.TintColor = glitchColors[math.random(#glitchColors)]
+                colorCorrection.Contrast = 0.2
+            else
+                colorCorrection.TintColor = Color3.fromRGB(255, 255, 255)
+            end
+
+            if cfg.povMode == "Vivid" then
+                bloom.Intensity = 0.5
+                colorCorrection.Saturation = math.max(colorCorrection.Saturation, 0.3)
+                colorCorrection.Contrast = 0.1
+            elseif cfg.povMode == "Cinema" then
+                colorCorrection.Contrast = 0.25
+                colorCorrection.Brightness = -0.25
+                sunRays.Intensity = 0
+            elseif cfg.povMode == "Realistic" then
+                bloom.Intensity = 0.2
+                colorCorrection.Contrast = 0.2
+                colorCorrection.Saturation = 0.05
+                sunRays.Intensity = 0.1
+            elseif cfg.worldMode == "Normal" then
+                bloom.Intensity = 0
+                sunRays.Intensity = 0
+            end
+        end
+
+        local glitchTimer = 0
+        RunService.RenderStepped:Connect(function(dt)
+            if cfg.worldMode == "Glitchic" then
+                glitchTimer += dt
+                if glitchTimer > 0.1 then
+                    glitchTimer = 0
+                    local glitchColors = {
+                        Color3.fromRGB(255, 100, 255),
+                        Color3.fromRGB(100, 255, 255),
+                        Color3.fromRGB(255, 255, 100),
+                        Color3.fromRGB(255, 255, 255),
+                    }
+                    colorCorrection.TintColor = glitchColors[math.random(#glitchColors)]
+                    if math.random() > 0.7 then colorCorrection.Contrast = math.random(-20, 40) / 100 end
+                end
+            end
+        end)
+
+        createSection("Custom Preset", contentFrame, 1)
+        createSlider("Brightness", -100, 100, cfg.brightness, function(v) cfg.brightness = v; applyEffects() end, contentFrame, 2)
+        createSlider("Contrast", -100, 100, cfg.contrast, function(v) cfg.contrast = v; applyEffects() end, contentFrame, 3)
+        createSlider("Saturation", -100, 100, cfg.saturation, function(v) cfg.saturation = v; applyEffects() end, contentFrame, 4)
+        createSlider("Blur", 0, 20, cfg.blur, function(v) cfg.blur = v; applyEffects() end, contentFrame, 5)
+
+        createSection("World Mode", contentFrame, 6)
+        local worldButtons = createButtonGroup("World", { "Normal", "Monochromatic", "Saturatic", "Glitchic" }, cfg.worldMode, function(mode)
+            cfg.worldMode = mode
+            applyEffects()
+        end, contentFrame, 7)
+
+        createSection("POV Mode", contentFrame, 8)
+        local povButtons = createButtonGroup("POV", { "Normal", "Vivid", "Cinema", "Realistic" }, cfg.povMode, function(mode)
+            cfg.povMode = mode
+            applyEffects()
+        end, contentFrame, 9)
+
+        createSection("", contentFrame, 10)
+
+        local resetBtn = Instance.new("TextButton")
+        resetBtn.Name = "ResetButton"
+        resetBtn.Size = UDim2.new(1, 0, 0, 40)
+        resetBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+        resetBtn.Text = "RESET ALL SETTINGS"
+        resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        resetBtn.TextSize = 14
+        resetBtn.Font = Enum.Font.GothamBold
+        resetBtn.LayoutOrder = 11
+        resetBtn.Parent = contentFrame
+        Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 8)
+
+        resetBtn.MouseButton1Click:Connect(function()
+            cfg.brightness, cfg.contrast, cfg.saturation, cfg.blur = 0, 0, 0, 0
+            cfg.worldMode = "Normal"
+            cfg.povMode = "Normal"
+            cfg.glitchRotationApplied = false
+            for name, btn in pairs(worldButtons) do
+                btn.BackgroundColor3 = name == "Normal" and Color3.fromRGB(100, 150, 255) or Color3.fromRGB(45, 45, 55)
+            end
+            for name, btn in pairs(povButtons) do
+                btn.BackgroundColor3 = name == "Normal" and Color3.fromRGB(100, 150, 255) or Color3.fromRGB(45, 45, 55)
+            end
+            applyEffects()
+            print("All settings reset!")
+        end)
+
+        local minimizedSize = UDim2.new(0, 200, 0, 40)
+        local expandedSize = UDim2.new(0, 400, 0, 500)
+
+        minimizeBtn.MouseButton1Click:Connect(function()
+            cfg.minimized = not cfg.minimized
+            TweenService:Create(mainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quad), { Size = cfg.minimized and minimizedSize or expandedSize }):Play()
+            contentFrame.Visible = not cfg.minimized
+            minimizeBtn.Text = cfg.minimized and "+" or "-"
+        end)
+
+        plr.CharacterAdded:Connect(function()
+            task.wait(1)
+            applyEffects()
+        end)
+
+        applyEffects()
+        print("Bear [Alpha] Hub!: Presets Changer Activated✔")
+    end,
+})
+
+Tab:CreateDivider()
+
+Tab:CreateSection("Visual Things")
+
+Tab:CreateButton({
+    Name = "Inventory Unlocker (Client Only)",
+    Callback = function()
+        local total = 0
+        local ok, err = pcall(function()
+            local Remotes = ReplicatedStorage._Remotes
+            local gc = require(ReplicatedStorage.Share.Database).GameContent
+            for i = 1, 4 do
+                local category = gc[i]
+                if category then
+                    for itemName in pairs(category.Path) do
+                        task.wait(0.2)
+                        firesignal(Remotes["RE/Data_NewInventoryItem"].OnClientEvent, i, itemName)
+                        total += 1
+                    end
+                end
+            end
+        end)
+        if ok then
+            toast("Unlocked " .. total .. " items! (Client only)", "check", 4)
+            print("Bear [Alpha] Hub!: Inventory Unlocker Executed✔ (" .. total .. " items)")
+        else
+            toast("Inventory Unlocker failed after " .. total .. " items", "x", 4)
+            warn("Bear [Alpha] Hub!: Inventory Unlocker error: " .. tostring(err))
+        end
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Toggle Name ESP",
+    Callback = function()
+        _G.IsNameESPActive = not _G.IsNameESPActive
+
+        local function createBillboardGui(character)
+            local target = Players:GetPlayerFromCharacter(character)
+            if not target or target == plr then return end
+
+            local head = character:FindFirstChild("Head") or character:WaitForChild("Head", 5)
+            if not head then return end
+
+            local existing = head:FindFirstChild("BearESP")
+            if existing then existing:Destroy() end
+            if not _G.IsNameESPActive then return end
+
+            local billboardGui = Instance.new("BillboardGui")
+            billboardGui.Name = "BearESP"
+            billboardGui.AlwaysOnTop = true
+            billboardGui.MaxDistance = 9999999999999
+            billboardGui.Size = UDim2.new(0, 200, 0, 50)
+            billboardGui.Adornee = head
+            billboardGui.Parent = head
+
+            local textLabel = Instance.new("TextLabel")
+            textLabel.Size = UDim2.new(1, 0, 1, 0)
+            textLabel.BackgroundTransparency = 1
+            textLabel.Font = Enum.Font.GothamBold
+            textLabel.TextStrokeTransparency = 0
+            textLabel.TextStrokeColor3 = Color3.new(0, 0, 0)
+            textLabel.Text = character.Name
+            textLabel.Parent = billboardGui
+
+            local teamName = target.Team and target.Team.Name or ""
+            if teamName == "Bear" then
+                textLabel.TextSize = 16
+                textLabel.TextColor3 = Color3.new(1, 0, 0)
+            elseif teamName == "Survivors" then
+                textLabel.TextSize = 16
+                textLabel.TextColor3 = Color3.new(1, 1, 1)
+            else
+                textLabel.TextSize = 11
+                textLabel.TextTransparency = 0.5
+                textLabel.TextColor3 = Color3.new(1, 1, 0)
+            end
+        end
+
+        local function forEachCharacter(fn)
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p.Character then task.spawn(fn, p.Character) end
+            end
+        end
+
+        local function clearAllESP()
+            for _, p in ipairs(Players:GetPlayers()) do
+                local head = p.Character and p.Character:FindFirstChild("Head")
+                local existing = head and head:FindFirstChild("BearESP")
+                if existing then existing:Destroy() end
+            end
+        end
+
+        _G.ESPConnections = _G.ESPConnections or {}
+        for _, conn in ipairs(_G.ESPConnections) do conn:Disconnect() end
+        _G.ESPConnections = {}
+
+        if _G.IsNameESPActive then
+            forEachCharacter(createBillboardGui)
+
+            table.insert(_G.ESPConnections, Players.PlayerAdded:Connect(function(p)
+                table.insert(_G.ESPConnections, p.CharacterAdded:Connect(createBillboardGui))
+            end))
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= plr then
+                    table.insert(_G.ESPConnections, p.CharacterAdded:Connect(createBillboardGui))
+                end
+            end
+
+            task.spawn(function()
+                while _G.IsNameESPActive do
+                    task.wait(5)
+                    if _G.IsNameESPActive then forEachCharacter(createBillboardGui) end
+                end
+            end)
+
+            toast("Name ESP is Active!", "check", 2)
+            print("Bear [Alpha] Hub!: Name ESP Activated!")
+        else
+            clearAllESP()
+            toast("Name ESP is Inactive!", "x", 2)
+            print("Bear [Alpha] Hub!: Name ESP Deactivated!")
+        end
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Toggle Chams",
+    Callback = function()
+        _G.IsChamsActive = not _G.IsChamsActive
+
+        local function createHighlight(character)
+            if character == plr.Character then return end
+            local existing = character:FindFirstChild("PlayerHighlight")
+            if not _G.IsChamsActive then
+                if existing then existing:Destroy() end
+                return
+            end
+            if existing then return end
+
+            local highlight = Instance.new("Highlight")
+            highlight.Name = "PlayerHighlight"
+            highlight.FillColor = Color3.fromRGB(255, 0, 0)
+            highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+            highlight.FillTransparency = 0.5
+            highlight.OutlineTransparency = 0
+            highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            highlight.Adornee = character
+            highlight.Parent = character
+        end
+
+        local function updateAll()
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p.Character then createHighlight(p.Character) end
+            end
+        end
+
+        _G.ChamsConnections = _G.ChamsConnections or {}
+        for _, conn in ipairs(_G.ChamsConnections) do conn:Disconnect() end
+        _G.ChamsConnections = {}
+
+        if _G.IsChamsActive then
+            updateAll()
+
+            table.insert(_G.ChamsConnections, Players.PlayerAdded:Connect(function(p)
+                table.insert(_G.ChamsConnections, p.CharacterAdded:Connect(createHighlight))
+            end))
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= plr then
+                    table.insert(_G.ChamsConnections, p.CharacterAdded:Connect(createHighlight))
+                end
+            end
+
+            task.spawn(function()
+                while _G.IsChamsActive do
+                    task.wait(5)
+                    if _G.IsChamsActive then updateAll() end
+                end
+            end)
+
+            toast("Chams is Active!", "check", 2)
+            print("Bear [Alpha] Hub!: Chams Activated!")
+        else
+            updateAll()
+            toast("Chams is Inactive!", "x", 2)
+            print("Bear [Alpha] Hub!: Chams Deactivated!")
+        end
+    end,
+})
+
+local quidzValue = 0
+
+local function parseValue(text)
+    text = text:lower():gsub("%s+", "")
+    if text == "math.huge" or text == "infinity" or text == "infinite" or text == "inf" then
+        return math.huge
+    end
+    return tonumber(text)
+end
+
+Tab:CreateInput({
+    Name = "Modify Quidz Display",
+    CurrentValue = "",
+    PlaceholderText = "e.g. 1e9, infinity, math.huge",
+    RemoveTextAfterFocusLost = false,
+    Flag = "InputQuidzModify",
+    Callback = function(Text)
+        quidzValue = parseValue(Text) or 0
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Apply Quidz",
+    Callback = function()
+        if quidzValue == 0 then
+            toast("Enter a valid Quidz value first!", "x")
+            return
+        end
+        local remotes = ReplicatedStorage._Remotes
+        firesignal(remotes["RE/Data_QuidzChanged"].OnClientEvent, quidzValue)
+        firesignal(remotes["RE/Notif_CurrencyEarned"].OnClientEvent, "Quidz", quidzValue)
+        local display = quidzValue == math.huge and "infinity" or tostring(quidzValue)
+        print("Bear [Alpha] Hub!: Quidz Display set to " .. display .. "✔")
+        toast("Quidz display set to " .. display .. "!", "coins")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Disable Round Cutscene GUIs",
+    Callback = function()
+        if getgenv().CutsceneKillerRunning then return end
+        getgenv().CutsceneKillerRunning = true
+
+        local PlayerGui = plr:FindFirstChild("PlayerGui")
+        if not PlayerGui then return end
+
+        local function kill(gui)
+            for _, sound in ipairs(gui:GetDescendants()) do
+                if sound:IsA("Sound") then sound.Volume = 0 end
+            end
+            gui.Enabled = false
+        end
+
+        local function check()
+            for _, name in ipairs({ "Cutscene", "CutsceneDeluxe" }) do
+                local gui = PlayerGui:FindFirstChild(name)
+                if gui then kill(gui) end
+            end
+        end
+
+        check()
+        PlayerGui.ChildAdded:Connect(function(child)
+            if child.Name == "Cutscene" or child.Name == "CutsceneDeluxe" then kill(child) end
+        end)
+
+        task.spawn(function()
+            while true do
+                check()
+                task.wait(2)
+            end
+        end)
+        print("Bear [Alpha] Hub!: Cutscene GUIs Disabled✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Toggle XRay",
+    Callback = function()
+        _G.IsXRayActive = not _G.IsXRayActive
+        _G.XRayTransparencies = _G.XRayTransparencies or {}
+
+        local function isCharacterPart(obj)
+            local model = obj:FindFirstAncestorOfClass("Model")
+            return model ~= nil and model:FindFirstChildOfClass("Humanoid") ~= nil
+        end
+
+        local function setXRay(enabled)
+            local n = 0
+            for _, obj in ipairs(workspace:GetDescendants()) do
+                if obj:IsA("BasePart") and not isCharacterPart(obj) then
+                    if enabled then
+                        if obj.Transparency < 1 and not _G.XRayTransparencies[obj] then
+                            _G.XRayTransparencies[obj] = obj.Transparency
+                            obj.Transparency = 0.8
+                        end
+                    else
+                        local old = _G.XRayTransparencies[obj]
+                        if old then obj.Transparency = old end
+                    end
+                end
+                n += 1
+                if n % 2000 == 0 then task.wait() end
+            end
+            if not enabled then _G.XRayTransparencies = {} end
+        end
+
+        if _G.IsXRayActive then
+            setXRay(true)
+            toast("XRay is Active!", "check", 2)
+            print("Bear [Alpha] Hub!: XRay Activated!")
+        else
+            setXRay(false)
+            toast("XRay is Inactive!", "x", 2)
+            print("Bear [Alpha] Hub!: XRay Deactivated!")
+        end
+    end,
+})
+
+Tab:CreateDivider()
+
+Tab:CreateSection("Risky Scripts")
+
+Tab:CreateButton({
+    Name = "(Toggle) Teleport away from Bear",
+    Callback = function()
+        _G.IsDodgeBearActive = not _G.IsDodgeBearActive
+
+        local DISTANCE_THRESHOLD = 25
+        local TELEPORT_DISTANCE = 26
+        local CHECK_INTERVAL = 0.5
+
+        if _G.IsDodgeBearActive then
+            task.spawn(function()
+                while _G.IsDodgeBearActive do
+                    task.wait(CHECK_INTERVAL)
+                    local char = plr.Character
+                    local root = char and char:FindFirstChild("HumanoidRootPart")
+                    if root then
+                        for _, p in ipairs(Players:GetPlayers()) do
+                            if p.Team and p.Team.Name == "Bear" and p.Character then
+                                local bearRoot = p.Character:FindFirstChild("HumanoidRootPart")
+                                if bearRoot then
+                                    local offset = root.Position - bearRoot.Position
+                                    if offset.Magnitude < DISTANCE_THRESHOLD then
+                                        local flat = Vector3.new(offset.X, 0, offset.Z)
+                                        if flat.Magnitude < 0.01 then flat = Vector3.new(1, 0, 0) end
+                                        root.CFrame = root.CFrame + flat.Unit * TELEPORT_DISTANCE
+                                    end
+                                end
+                                break
+                            end
+                        end
+                    end
+                end
+            end)
+            toast("Dodge Bear is Active!", "check", 2)
+            print("Bear [Alpha] Hub!: Dodge Bear Activated!")
+        else
+            toast("Dodge Bear is Inactive!", "x", 2)
+            print("Bear [Alpha] Hub!: Dodge Bear Deactivated!")
+        end
+    end,
+})
+
+Tab:CreateButton({
+    Name = "mental breakdown ^^",
+    Callback = function()
+        loadstring(game:HttpGet("https://pastefy.app/VgUtLIfQ/raw"))()
+    end,
+})
+
+local selectedSubplace = 17186962478
+
+Tab = Window:CreateTab("Subplaces", "activity")
+
+Tab:CreateSection("Subplaces")
+
+local subplaceIds = {
+    ["Vector Bossfight"] = 17186962478,
+    ["S.P.O.B Place"] = 17595919783,
+    ["Whitey's Place"] = 4398834993,
+    ["Sam's Resting Place"] = 4173094743,
+}
+
+Tab:CreateDropdown({
+    Name = "Select Subplace",
+    Options = { "Vector Bossfight", "S.P.O.B Place", "Whitey's Place", "Sam's Resting Place" },
+    CurrentOption = { "Vector Bossfight" },
+    MultipleOptions = false,
+    Flag = "SubplaceDropdown",
+    Callback = function(Options)
+        selectedSubplace = subplaceIds[Options[1]] or selectedSubplace
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Teleport",
+    Callback = function()
+        TeleportService:Teleport(selectedSubplace, plr)
+        toast("Teleporting...", "zap")
+    end,
+})
+
+Tab = Window:CreateTab("Puzzles", "puzzle")
+
+Tab:CreateSection("Puzzle Solver")
+
+Tab:CreateButton({
+    Name = "Complete Wires",
+    Callback = function()
+        local char = plr.Character or plr.CharacterAdded:Wait()
+        local root = char:WaitForChild("HumanoidRootPart")
+        local MAP = workspace:WaitForChild("Map")
+
+        local LIME = Color3.fromRGB(0, 255, 0)
+        local WAIT_TIME = 8.9
+
+        local gui, label = statusWindow("AutoPuzzleGui", "Auto Wire")
+
+        local function getClickDetectors(wireModel)
+            local detectors = {}
+            for _, item in ipairs(wireModel:GetDescendants()) do
+                if item.Name == "Wires" or item.Name == "Wire" then
+                    local parts = item:IsA("BasePart") and { item } or item:GetDescendants()
+                    for _, p in ipairs(parts) do
+                        if p:IsA("BasePart") and p.Transparency < 1 and p.Color ~= LIME then
+                            local cd = p:FindFirstChildOfClass("ClickDetector")
+                            if cd then table.insert(detectors, cd) end
+                        end
+                    end
+                end
+            end
+            return detectors
+        end
+
+        local function countdown(seconds, msg, detectors)
+            local start = tick()
+            local lastFire = 0
+            while tick() - start < seconds do
+                label.Text = string.format("%s: %.2fs", msg, math.max(0, seconds - (tick() - start)))
+                if tick() - lastFire >= 0.05 then
+                    lastFire = tick()
+                    for _, cd in ipairs(detectors) do task.spawn(fireclickdetector, cd) end
+                end
+                task.wait()
+            end
+        end
+
+        task.spawn(function()
+            local wires = {}
+            for _, item in ipairs(MAP:GetDescendants()) do
+                if item.Name == "Wire" and item:IsA("Model") then table.insert(wires, item) end
+            end
+
+            if #wires == 0 then
+                label.Text = "No wires found!"
+                task.wait(2)
+                gui:Destroy()
+                return
+            end
+
+            for i, wire in ipairs(wires) do
+                label.Text = "Wire " .. i
+                root.CFrame = CFrame.new(wire:GetPivot().Position + Vector3.new(0, 0, -0.3))
+                countdown(WAIT_TIME, "Fixing", getClickDetectors(wire))
+            end
+
+            label.Text = "Wires Complete!"
+            task.wait(2)
+            gui:Destroy()
+        end)
+
+        print("Bear [Alpha] Hub!: Wire Puzzle Sequence Executed✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Complete Cheese & Cheese Altar",
+    Callback = function()
+        local char = plr.Character or plr.CharacterAdded:Wait()
+        local root = char:WaitForChild("HumanoidRootPart")
+        local MAP = workspace:WaitForChild("Map")
+
+        local gui, label = statusWindow("CheeseGui", "Cheese & Altar")
+
+        local function teleportTo(pos)
+            root.CFrame = CFrame.new(pos + Vector3.new(0, 0, -0.3))
+        end
+
+        task.spawn(function()
+            local altarItem = MAP:FindFirstChild("CheeseAltar", true)
+            altarItem = altarItem and altarItem:FindFirstChild("Items", true)
+            altarItem = altarItem and altarItem:FindFirstChild("Item", true)
+            altarItem = altarItem and altarItem:FindFirstChild("Detect", true)
+
+            if not altarItem then
+                label.Text = "Cheese item not found!"
+                task.wait(2)
+                gui:Destroy()
+                return
+            end
+            label.Text = "Going to Cheese..."
+            teleportTo(altarItem.Position)
+            task.wait(0.87)
+
+            local altarBase = MAP:FindFirstChild("CheeseAltar", true)
+            altarBase = altarBase and altarBase:FindFirstChild("Base", true)
+            altarBase = altarBase and altarBase:FindFirstChild("Detect", true)
+
+            if not altarBase then
+                label.Text = "Cheese Altar not found!"
+                task.wait(2)
+                gui:Destroy()
+                return
+            end
+            label.Text = "Going to Cheese Altar..."
+            teleportTo(altarBase.Position)
+            task.wait(0.87)
+
+            label.Text = "Complete!"
+            task.wait(2)
+            gui:Destroy()
+        end)
+
+        print("Bear [Alpha] Hub!: Cheese & Altar Sequence Executed✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Complete Hide and Seek (Lone House)",
+    Callback = function()
+        local char = plr.Character or plr.CharacterAdded:Wait()
+        local root = char:WaitForChild("HumanoidRootPart")
+        local MAP = workspace:WaitForChild("Map")
+
+        local gui, label = statusWindow("PinkGui", "Pink Hide and Seek")
+
+        task.spawn(function()
+            local found = false
+            for _, item in ipairs(MAP:GetDescendants()) do
+                if item.Name == "Pink" and item:IsA("BasePart") then
+                    found = true
+                    label.Text = "Found Pink! Teleporting..."
+                    root.CFrame = CFrame.new(item.Position + Vector3.new(0, 3, 0))
+                    task.wait(0.87)
+                end
+            end
+
+            if not found then
+                label.Text = "Pink not found! (Lone House only)"
+                task.wait(2)
+                gui:Destroy()
+                return
+            end
+
+            label.Text = "Hide & Seek Complete!"
+            task.wait(2)
+            gui:Destroy()
+        end)
+
+        print("Bear [Alpha] Hub!: Hide and Seek Executed✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Complete Color Code (approach it to automatically complete)",
+    Callback = function()
+        local PlayerGui = plr:WaitForChild("PlayerGui")
+        if PlayerGui:FindFirstChild("ColorCodeGui") then PlayerGui.ColorCodeGui:Destroy() end
+
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "ColorCodeGui"
+        gui.ResetOnSpawn = false
+        gui.Parent = PlayerGui
+
+        local frame = Instance.new("Frame")
+        frame.Name = "MainFrame"
+        frame.Size = UDim2.new(0, 300, 0, 200)
+        frame.Position = UDim2.new(0.5, -150, 0.1, 0)
+        frame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+        frame.BorderSizePixel = 0
+        frame.Active = true
+        frame.Parent = gui
+        Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+        makeDraggable(frame)
+
+        local title = Instance.new("TextLabel")
+        title.Size = UDim2.new(1, 0, 0, 30)
+        title.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        title.Text = "Color Code Panel"
+        title.TextColor3 = Color3.new(1, 1, 1)
+        title.Font = Enum.Font.SourceSansBold
+        title.TextSize = 18
+        title.Parent = frame
+        Instance.new("UICorner", title).CornerRadius = UDim.new(0, 10)
+
+        local closeBtn = Instance.new("TextButton")
+        closeBtn.Size = UDim2.new(0, 30, 0, 30)
+        closeBtn.Position = UDim2.new(1, -35, 0, 0)
+        closeBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+        closeBtn.Text = "X"
+        closeBtn.TextColor3 = Color3.new(1, 1, 1)
+        closeBtn.Font = Enum.Font.SourceSansBold
+        closeBtn.TextSize = 18
+        closeBtn.Parent = frame
+        Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 10)
+
+        local codeLabel = Instance.new("TextLabel")
+        codeLabel.Size = UDim2.new(0.9, 0, 0, 40)
+        codeLabel.Position = UDim2.new(0.05, 0, 0.2, 0)
+        codeLabel.BackgroundTransparency = 1
+        codeLabel.TextColor3 = Color3.new(1, 1, 1)
+        codeLabel.TextScaled = true
+        codeLabel.Font = Enum.Font.SourceSansBold
+        codeLabel.Text = "Searching..."
+        codeLabel.Parent = frame
+
+        local statusLabel = Instance.new("TextLabel")
+        statusLabel.Size = UDim2.new(0.9, 0, 0, 25)
+        statusLabel.Position = UDim2.new(0.05, 0, 0.52, 0)
+        statusLabel.BackgroundTransparency = 1
+        statusLabel.TextColor3 = Color3.fromRGB(150, 255, 150)
+        statusLabel.TextScaled = true
+        statusLabel.Font = Enum.Font.SourceSans
+        statusLabel.Text = "Solver: Idle"
+        statusLabel.Parent = frame
+
+        local teleportBtn = Instance.new("TextButton")
+        teleportBtn.Size = UDim2.new(0.8, 0, 0, 40)
+        teleportBtn.Position = UDim2.new(0.1, 0, 0.68, 0)
+        teleportBtn.BackgroundColor3 = Color3.fromRGB(50, 150, 50)
+        teleportBtn.TextColor3 = Color3.new(1, 1, 1)
+        teleportBtn.TextScaled = true
+        teleportBtn.Font = Enum.Font.SourceSansBold
+        teleportBtn.Text = "Teleport to Pads"
+        teleportBtn.Parent = frame
+        Instance.new("UICorner", teleportBtn).CornerRadius = UDim.new(0, 8)
+
+        getgenv().ColorCodeActive = true
+
+        closeBtn.MouseButton1Click:Connect(function()
+            getgenv().ColorCodeActive = false
+            gui:Destroy()
+        end)
+
+        teleportBtn.MouseButton1Click:Connect(function()
+            local target = workspace:FindFirstChild("Map")
+            target = target and target:FindFirstChild("ColorCode")
+            target = target and target:FindFirstChild("Base")
+            target = target and target:FindFirstChild("RootPart")
+            if target and target:IsA("BasePart") then
+                local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                if root then root.CFrame = target.CFrame + Vector3.new(0, 2, 0) end
+            end
+        end)
+
+        local function getClueFrame(colorCodeFolder)
+            if not colorCodeFolder then return nil end
+            local cp = colorCodeFolder:FindFirstChild("CodePositions")
+            if not cp then return nil end
+            local noteObj = cp:FindFirstChild("Clue") or cp:FindFirstChild("Note")
+            if noteObj then
+                local noteInner = noteObj:FindFirstChild("Note") or noteObj
+                return noteInner:FindFirstChild("Frame")
+            end
+            return nil
+        end
+
+        local function updateCodeLabel()
+            local map = workspace:FindFirstChild("Map")
+            local frameObj = getClueFrame(map and map:FindFirstChild("ColorCode"))
+            if frameObj then
+                local p = { frameObj:FindFirstChild("1"), frameObj:FindFirstChild("2"), frameObj:FindFirstChild("3"), frameObj:FindFirstChild("4") }
+                if p[1] and p[2] and p[3] and p[4] then
+                    codeLabel.Text = p[1].Text .. " " .. p[2].Text .. " " .. p[3].Text .. " " .. p[4].Text
+                    return
+                end
+            end
+            codeLabel.Text = "Code Not Found!"
+        end
+
+        local function burstSolve(buttonsBase, clueFrame)
+            local solvedCount = 0
+            for i = 1, 4 do
+                if not getgenv().ColorCodeActive then break end
+
+                local btn = buttonsBase:FindFirstChild(tostring(i))
+                local clue = clueFrame:FindFirstChild(tostring(i))
+
+                if btn and clue then
+                    local btnNote = btn:FindFirstChild("Note")
+                    local btnLabel = btnNote and btnNote:FindFirstChild("Label")
+                    local click = btn:FindFirstChildOfClass("ClickDetector")
+
+                    if btnLabel and click then
+                        local target = clue.Text
+                        local attempts = 0
+
+                        while btnLabel.Text ~= target and attempts < 16 do
+                            if not getgenv().ColorCodeActive then break end
+
+                            local lastText = btnLabel.Text
+                            fireclickdetector(click)
+                            attempts += 1
+
+                            local timeout = 0
+                            while btnLabel.Text == lastText and timeout < 10 do
+                                task.wait(0.05)
+                                timeout += 1
+                            end
+                        end
+
+                        if btnLabel.Text == target then solvedCount += 1 end
+                    end
+                end
+            end
+            return solvedCount
+        end
+
+        local function isNearBase()
+            local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+            if not root then return false end
+
+            local base = workspace:FindFirstChild("Map")
+            base = base and base:FindFirstChild("ColorCode")
+            base = base and base:FindFirstChild("Base")
+            if not base then return false end
+
+            return (root.Position - base:GetPivot().Position).Magnitude <= 15
+        end
+
+        local function allClickDetectorsRemoved(buttonsBase)
+            for i = 1, 4 do
+                local btn = buttonsBase:FindFirstChild(tostring(i))
+                if btn and btn:FindFirstChildOfClass("ClickDetector") then return false end
+            end
+            return true
+        end
+
+        task.spawn(function()
+            local solved = false
+            while getgenv().ColorCodeActive do
+                updateCodeLabel()
+
+                if not isNearBase() then
+                    solved = false
+                    statusLabel.Text = "Solver: Approach Puzzle Area"
+                    statusLabel.TextColor3 = Color3.fromRGB(255, 120, 80)
+                    task.wait(1)
+                    continue
+                end
+
+                local map = workspace:FindFirstChild("Map")
+                local colorCode = map and map:FindFirstChild("ColorCode")
+
+                if colorCode then
+                    local buttonsBase = colorCode:FindFirstChild("Base") and colorCode.Base:FindFirstChild("Buttons")
+                    local clueFrame = getClueFrame(colorCode)
+
+                    if buttonsBase and clueFrame then
+                        if allClickDetectorsRemoved(buttonsBase) then
+                            if not solved then
+                                statusLabel.Text = "Solver: ✔ Puzzle Finished!"
+                                statusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+                                solved = true
+                            end
+                        elseif not solved then
+                            statusLabel.Text = "Solver: Matching colors..."
+                            statusLabel.TextColor3 = Color3.fromRGB(255, 200, 80)
+
+                            if burstSolve(buttonsBase, clueFrame) == 4 then
+                                statusLabel.Text = "Solver: ✔ Successfully Solved!"
+                                statusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+                                solved = true
+                            end
+                        end
+                    else
+                        statusLabel.Text = "Solver: Waiting for game map setup..."
+                        statusLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+                    end
+                end
+                task.wait(0.5)
+            end
+        end)
+
+        print("Bear [Alpha] Hub!: Color Code Script Executed ✔")
+    end,
+})
+
+Tab:CreateSection("ESP")
+
+Tab:CreateButton({
+    Name = "Puzzle ESP",
+    Callback = function()
+        loadstring(game:HttpGet("https://pastebin.com/raw/E7KqXwBh"))()
+    end,
+})
+
+local function isBear()
+    if plr.Team and plr.Team.Name == "Bear" then return true end
+    local role = plr:FindFirstChild("Role")
+    return role ~= nil and role.Value == "Bear"
+end
+
+local function isSurvivor(target)
+    if target.Team and target.Team.Name == "Survivors" then return true end
+    local role = target:FindFirstChild("Role")
+    return role ~= nil and role.Value == "Survivors"
+end
+
+local function orbitKillSurvivors(keepGoing)
+    local ORBIT_SPEED = 99e9
+    local ORBIT_DISTANCE = 2
+    local orbiting = {}
+    local activeCount = 0
+    local finished = false
+
+    local function trySelfDestruct()
+        if finished or activeCount > 0 then return end
+        finished = true
+        task.delay(0.2, function()
+            local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+            if hum then
+                getgenv().isKillAllSurv = true
+                hum.Health = 0
+                hum:ChangeState(Enum.HumanoidStateType.Dead)
+                task.delay(0.15, function() getgenv().isKillAllSurv = false end)
+            end
+        end)
+    end
+
+    local function startOrbit(target)
+        if orbiting[target] then return end
+        orbiting[target] = true
+        activeCount += 1
+        task.spawn(function()
+            local angle = 0
+            while orbiting[target] and keepGoing() do
+                local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                local tChar = target.Character
+                local tHrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
+                local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
+                if not hrp or not tHrp or not tHum or tHum.Health <= 0 then break end
+
+                angle += (ORBIT_SPEED / ORBIT_DISTANCE) * RunService.Heartbeat:Wait()
+                tHrp.CFrame = hrp.CFrame * CFrame.new(math.cos(angle) * ORBIT_DISTANCE, 0, math.sin(angle) * ORBIT_DISTANCE)
+            end
+            orbiting[target] = nil
+            activeCount -= 1
+            trySelfDestruct()
+        end)
+    end
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= plr and isSurvivor(p) then
+            local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then startOrbit(p) end
+        end
+    end
+end
+
+Tab = Window:CreateTab("Private Server", "server")
+
+Tab:CreateSection("Auto Play")
+
+Tab:CreateLabel("Requires you to be PS host + have a friend in server")
+
+Tab:CreateToggle({
+    Name = "Auto Play (Private Server, REQUIRES A FRIEND)",
+    CurrentValue = false,
+    Flag = "ToggleAutoPlay",
+    Callback = function(Value)
+        if not Value then
+            getgenv().AutoPlayActive = false
+            toast("Auto Play Deactivated.", "x")
+            print("Bear [Alpha] Hub!: Auto Play Deactivated✔")
+            return
+        end
+
+        local GameValues = gameValues()
+        if not GameValues then
+            toast("GameValues not found, join a round lobby first", "x")
+            return
+        end
+        local PSCommand = ReplicatedStorage._Remotes["RF/PrivateServer_Command"]
+
+        local COLORS = { "R", "O", "Y", "G", "B", "Pi", "Pu", "Bl" }
+        local colorIndex = {}
+        for i, v in ipairs(COLORS) do colorIndex[v] = i end
+        local LIME = Color3.fromRGB(0, 255, 0)
+
+        getgenv().AutoPlayActive = true
+
+        task.spawn(function()
+            while getgenv().AutoPlayActive do
+                task.wait(1)
+
+                local gameNote = GameValues:FindFirstChild("GameNote")
+                if gameNote and gameNote.Value == "Map Voting..." then
+                    local pick = VOTE_POSITIONS[math.random(#VOTE_POSITIONS)]
+                    local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+                    if hum then hum:MoveTo(pick) end
+
+                    local friend = nil
+                    for _, p in ipairs(Players:GetPlayers()) do
+                        if p ~= plr then friend = p; break end
+                    end
+
+                    if friend then
+                        local chosenBear = ({ friend, plr })[math.random(2)]
+                        local otherPlayer = chosenBear == friend and plr or friend
+                        pcall(function() PSCommand:InvokeServer("SetNextBear", chosenBear, otherPlayer) end)
+                        print("Bear [Alpha] Hub!: Next bear → " .. chosenBear.Name)
+                    end
+
+                    pcall(function() PSCommand:InvokeServer("SetNextGame", { Map = "HauntedMansion" }) end)
+                    print("Bear [Alpha] Hub!: Map set → HauntedMansion")
+                    task.wait(2)
+                end
+
+                local team = plr.Team and plr.Team.Name
+
+                if team == "Survivors" then
+                    local map = workspace:FindFirstChild("Map")
+
+                    local wireCount = 0
+                    if map then
+                        for _, item in ipairs(map:GetDescendants()) do
+                            if item.Name == "Wire" and item:IsA("Model") then wireCount += 1 end
+                        end
+                    end
+                    local wireTime = wireCount == 1 and 9.8 or 18.6
+
+                    if map then
+                        local deadline = tick() + wireTime
+                        while tick() < deadline and getgenv().AutoPlayActive do
+                            for _, item in ipairs(map:GetDescendants()) do
+                                if item.Name == "Wire" or item.Name == "Wires" then
+                                    local parts = item:IsA("BasePart") and { item } or item:GetDescendants()
+                                    for _, p in ipairs(parts) do
+                                        if p:IsA("BasePart") and p.Transparency < 1 and p.Color ~= LIME then
+                                            local cd = p:FindFirstChildOfClass("ClickDetector")
+                                            if cd then fireclickdetector(cd) end
+                                        end
+                                    end
+                                end
+                            end
+                            task.wait(0.05)
+                        end
+                    end
+
+                    if not getgenv().AutoPlayActive then break end
+
+                    local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+
+                    local altarItem = map and map:FindFirstChild("CheeseAltar", true)
+                    altarItem = altarItem and altarItem:FindFirstChild("Items", true)
+                    altarItem = altarItem and altarItem:FindFirstChild("Item", true)
+                    altarItem = altarItem and altarItem:FindFirstChild("Detect", true)
+
+                    local altarBase = map and map:FindFirstChild("CheeseAltar", true)
+                    altarBase = altarBase and altarBase:FindFirstChild("Base", true)
+                    altarBase = altarBase and altarBase:FindFirstChild("Detect", true)
+
+                    if hrp and altarItem then
+                        hrp.CFrame = CFrame.new(altarItem.Position + Vector3.new(0, 0, -0.3))
+                        task.wait(0.9)
+                    end
+                    if hrp and altarBase then
+                        hrp.CFrame = CFrame.new(altarBase.Position + Vector3.new(0, 0, -0.3))
+                        task.wait(0.9)
+                    end
+
+                    if not getgenv().AutoPlayActive then break end
+
+                    local colorCode = map and map:FindFirstChild("ColorCode")
+                    if colorCode then
+                        local rootPart = colorCode:FindFirstChild("Base") and colorCode.Base:FindFirstChild("RootPart")
+                        if rootPart and hrp then
+                            hrp.CFrame = rootPart.CFrame + Vector3.new(0, 2, 0)
+                            task.wait(0.5)
+                        end
+
+                        local buttonsBase = colorCode:FindFirstChild("Base") and colorCode.Base:FindFirstChild("Buttons")
+                        local positions = colorCode:FindFirstChild("CodePositions")
+                        local clueFrame =
+                            (positions and positions:FindFirstChild("Clue") and positions.Clue:FindFirstChild("Note") and positions.Clue.Note:FindFirstChild("Frame"))
+                            or (positions and positions:FindFirstChild("Note") and positions.Note:FindFirstChild("Frame"))
+
+                        if buttonsBase and clueFrame then
+                            for i = 1, 4 do
+                                local btn = buttonsBase:FindFirstChild(tostring(i))
+                                local clue = clueFrame:FindFirstChild(tostring(i))
+                                if btn and clue then
+                                    local btnNote = btn:FindFirstChild("Note")
+                                    local btnLabel = btnNote and btnNote:FindFirstChild("Label")
+                                    local click = btn:FindFirstChildOfClass("ClickDetector")
+                                    if btnLabel and click then
+                                        local ci = colorIndex[btnLabel.Text] or 1
+                                        local ti = colorIndex[clue.Text] or 1
+                                        for _ = 1, (ti - ci) % #COLORS do
+                                            fireclickdetector(click)
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+
+                    if not getgenv().AutoPlayActive then break end
+
+                    local PuzzlesDone = GameValues:FindFirstChild("PuzzlesDone")
+                    local PuzzlesTotal = GameValues:FindFirstChild("PuzzlesTotal")
+                    if PuzzlesDone and PuzzlesTotal then
+                        while getgenv().AutoPlayActive do
+                            if PuzzlesDone.Value >= PuzzlesTotal.Value and PuzzlesTotal.Value > 0 then break end
+                            task.wait(0.5)
+                        end
+                    end
+
+                    hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                    if hrp then
+                        hrp.CFrame = CFrame.new(hrp.Position.X, workspace.FallenPartsDestroyHeight - 10, hrp.Position.Z)
+                    end
+                    print("Bear [Alpha] Hub!: Auto Play → Survivors cycle done, voided✔")
+                    task.wait(5)
+
+                elseif team == "Bear" then
+                    orbitKillSurvivors(function() return getgenv().AutoPlayActive end)
+                    print("Bear [Alpha] Hub!: Auto Play → Bear cycle running✔")
+                    task.wait(10)
+                end
+            end
+        end)
+
+        toast("Auto Play Active! Make sure you're PS host.", "play", 4)
+        print("Bear [Alpha] Hub!: Auto Play Activated✔")
+    end,
+})
+
+Tab = Window:CreateTab("Fun", "smile")
+
+Tab:CreateButton({
+    Name = "disco blinds your eyes!!",
+    Callback = function()
+        Lighting.FogEnd = 1e6
+        Lighting.Brightness = 3
+        Lighting.GlobalShadows = false
+        Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+        Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+
+        local char = plr.Character or plr.CharacterAdded:Wait()
+        local hrp = char:WaitForChild("HumanoidRootPart", 5)
+        if not hrp then return end
+
+        local originalLight = hrp:FindFirstChildOfClass("SurfaceLight") or Instance.new("SurfaceLight", hrp)
+        originalLight.Range = 500
+        originalLight.Shadows = false
+        originalLight.Enabled = true
+
+        local discoLights = {}
+        local faces = {
+            Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Top,
+            Enum.NormalId.Bottom, Enum.NormalId.Left, Enum.NormalId.Right,
+        }
+        for _, face in ipairs(faces) do
+            local l = hrp:FindFirstChild("DiscoLight_" .. face.Name) or originalLight:Clone()
+            l.Name = "DiscoLight_" .. face.Name
+            l.Face = face
+            l.Parent = hrp
+            table.insert(discoLights, l)
+        end
+
+        local t = 0
+        local conn
+        conn = RunService.RenderStepped:Connect(function(dt)
+            if not char.Parent then
+                conn:Disconnect()
+                return
+            end
+            t += dt * 8
+            local color = Color3.fromHSV((t % 6) / 6, 1, 1)
+            local brightness = 20 + (math.sin(t * 4) + 1) * 10
+            for _, l in ipairs(discoLights) do
+                l.Color = color
+                l.Brightness = brightness
+            end
+        end)
+
+        print("Bear [Alpha] Hub!: Blinding Disco Activated✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Bear Ritual",
+    Callback = function()
+        local character = plr.Character or plr.CharacterAdded:Wait()
+        local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+        local humanoid = character:WaitForChild("Humanoid")
+
+        local LIFT_HEIGHT = 18
+        local LIFT_TIME = 6
+        local SPIN_SPEED = 24
+        local SPIN_SMOOTH_TIME = 0.1
+        local SMOOTH_DECREASE_DURATION = 7
+        local TOTAL_TIME = 10
+
+        local bv = Instance.new("BodyVelocity")
+        bv.Velocity = Vector3.new(0, LIFT_HEIGHT / LIFT_TIME, 0)
+        bv.MaxForce = Vector3.new(0, math.huge, 0)
+        bv.Parent = humanoidRootPart
+
+        local bav = Instance.new("BodyAngularVelocity")
+        bav.AngularVelocity = Vector3.new(0, SPIN_SPEED, 0)
+        bav.MaxTorque = Vector3.new(0, math.huge, 0)
+        bav.Parent = humanoidRootPart
+
+        TweenService:Create(bv, TweenInfo.new(LIFT_TIME, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Velocity = Vector3.new(0, 0, 0) }):Play()
+
+        task.delay(2, function()
+            TweenService:Create(bav, TweenInfo.new(SMOOTH_DECREASE_DURATION, Enum.EasingStyle.Linear), { AngularVelocity = Vector3.new(0, SPIN_SMOOTH_TIME, 0) }):Play()
+        end)
+
+        task.delay(TOTAL_TIME, function()
+            if bv.Parent then bv:Destroy() end
+            if bav.Parent then bav:Destroy() end
+            getgenv().isKillSurv = true
+            humanoid.Health = 0
+            humanoid:ChangeState(Enum.HumanoidStateType.Dead)
+        end)
+    end,
+})
+
+Tab:CreateSlider({
+    Name = "playercopter weee",
+    Range = { 0, 360 },
+    Increment = 10,
+    Suffix = "Speed",
+    CurrentValue = 0,
+    Flag = "SliderPlayercopter",
+    Callback = function(Value)
+        local char = plr.Character or plr.CharacterAdded:Wait()
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+
+        if getgenv().PlayercopterConn then
+            getgenv().PlayercopterConn:Disconnect()
+            getgenv().PlayercopterConn = nil
+        end
+
+        if Value <= 0 then
+            local old = hrp:FindFirstChild("PlayercopterBAV")
+            if old then old:Destroy() end
+            return
+        end
+
+        local function applySpin(root)
+            local bav = root:FindFirstChild("PlayercopterBAV") or Instance.new("BodyAngularVelocity")
+            bav.Name = "PlayercopterBAV"
+            bav.AngularVelocity = Vector3.new(0, math.rad(Value), 0)
+            bav.MaxTorque = Vector3.new(0, math.huge, 0)
+            bav.Parent = root
+        end
+
+        applySpin(hrp)
+
+        getgenv().PlayercopterConn = plr.CharacterAdded:Connect(function(newChar)
+            task.wait(0.5)
+            local newHrp = newChar:FindFirstChild("HumanoidRootPart")
+            if newHrp then applySpin(newHrp) end
+        end)
+
+        print("Bear [Alpha] Hub!: Playercopter set to " .. Value .. "✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "2019-2022 goes brrr",
+    Callback = function()
+        if getgenv().OldLobbyRunning then return end
+        getgenv().OldLobbyRunning = true
+
+        local SoundService = game:GetService("SoundService")
+        local Teams = game:GetService("Teams")
+
+        local musicFolder = "OldLobbyMusics"
+        if not isfolder(musicFolder) then makefolder(musicFolder) end
+
+        local musicFiles = {
+            { name = "washed_out.mp3", url = "https://files.catbox.moe/j2bmlv.mp3" },
+            { name = "entering_graciously.mp3", url = "https://files.catbox.moe/x60m5v.mp3" },
+            { name = "wii.mp3", url = "https://files.catbox.moe/m8j5eg.mp3" },
+            { name = "club_penguin.mp3", url = "https://files.catbox.moe/wsmyz6.mp3" },
+            { name = "saint_pepsi.mp3", url = "https://files.catbox.moe/txvmce.mp3" },
+        }
+
+        getgenv().LobbySound = nil
+        getgenv().LastTrack = nil
+
+        local httpRequest = request or (syn and syn.request) or (http and http.request) or http_request
+
+        local function setWorkspaceMuted(state)
+            local m = workspace:FindFirstChild("Music")
+            if m and m:IsA("Sound") then m.Volume = state and 0 or 1 end
+        end
+
+        local function stopLobbyMusic()
+            if getgenv().LobbySound then
+                getgenv().LobbySound:Stop()
+                getgenv().LobbySound:Destroy()
+                getgenv().LobbySound = nil
+                setWorkspaceMuted(false)
+            end
+        end
+
+        local function pickTrack()
+            local pick
+            repeat
+                pick = musicFiles[math.random(#musicFiles)]
+            until pick.name ~= getgenv().LastTrack
+            return pick
+        end
+
+        local function playLobbyMusic()
+            stopLobbyMusic()
+
+            local track = pickTrack()
+            getgenv().LastTrack = track.name
+
+            local path = musicFolder .. "/" .. track.name
+            if not isfile(path) then return end
+
+            local sound = Instance.new("Sound")
+            sound.SoundId = getcustomasset(path)
+            sound.Volume = 1
+            sound.Looped = false
+            sound.Parent = SoundService
+
+            getgenv().LobbySound = sound
+            setWorkspaceMuted(true)
+
+            task.spawn(function()
+                pcall(function() sound:Play() end)
+                sound.Ended:Wait()
+                if getgenv().LobbySound == sound then playLobbyMusic() end
+            end)
+        end
+
+        task.spawn(function()
+            for _, m in ipairs(musicFiles) do
+                local path = musicFolder .. "/" .. m.name
+                if not isfile(path) and httpRequest then
+                    local ok, r = pcall(httpRequest, { Url = m.url, Method = "GET" })
+                    if ok and r.Success and r.Body then writefile(path, r.Body) end
+                end
+            end
+
+            while true do
+                local s = Teams:FindFirstChild("Survivors")
+                local b = Teams:FindFirstChild("Bear")
+                local roundActive = (s and #s:GetPlayers() > 0) or (b and #b:GetPlayers() > 0)
+
+                if roundActive then
+                    stopLobbyMusic()
+                elseif not getgenv().LobbySound then
+                    playLobbyMusic()
+                end
+                task.wait(1)
+            end
+        end)
+
+        task.spawn(function()
+            local Lobby = workspace:WaitForChild("Lobby", 10)
+            local MapVote = Lobby and Lobby:WaitForChild("_MapVote", 10)
+            if not MapVote then return end
+
+            local function safeDestroy(obj)
+                if obj and obj.Parent then obj:Destroy() end
+            end
+
+            local function cleanup()
+                local Options = MapVote:FindFirstChild("Options")
+                if Options then
+                    safeDestroy(Options:FindFirstChild("4"))
+                    for i = 1, 3 do
+                        local opt = Options:FindFirstChild(tostring(i))
+                        if opt then safeDestroy(opt:FindFirstChild("Cable")) end
+                    end
+                end
+                safeDestroy(MapVote:FindFirstChild("Platform"))
+                safeDestroy(MapVote:FindFirstChild("Part"))
+                safeDestroy(MapVote:FindFirstChild("Roulette"))
+                safeDestroy(MapVote:FindFirstChild("Label"))
+            end
+
+            cleanup()
+            MapVote.DescendantAdded:Connect(function()
+                task.wait()
+                cleanup()
+            end)
+        end)
+
+        loadstring(game:HttpGet("https://pastebin.com/raw/9AQrDua1"))()
+
+        local TopBarApp = CoreGui:FindFirstChild("TopBarApp")
+        local RobloxGui = CoreGui:FindFirstChild("RobloxGui")
+        local OldRobloxGui = plr.PlayerGui:FindFirstChild("RobloxGui")
+        local TopBarContainer = OldRobloxGui and OldRobloxGui:FindFirstChild("TopBarContainer")
+
+        if TopBarContainer then
+            local Chat = TopBarContainer:FindFirstChild("Chat")
+            if Chat then Chat.Position = UDim2.new(0, 50, 0, 0) end
+            local BackPack = TopBarContainer:FindFirstChild("Backpack")
+            if BackPack then BackPack.Position = UDim2.new(0, 100, 0, 0) end
+            local SettingsBtn = TopBarContainer:FindFirstChild("Settings")
+            if SettingsBtn then SettingsBtn.Position = UDim2.new(0, 0, 0, 0) end
+        end
+
+        if TopBarApp then TopBarApp.Enabled = false end
+        if RobloxGui then RobloxGui:Destroy() end
+        print("Bear [Alpha] Hub!: Nostalgia Activated✔")
+    end,
+})
+
+Tab = Window:CreateTab("Bear", "paw-print")
+
+Tab:CreateButton({
+    Name = "Teleport to Random Survivor",
+    Callback = function()
+        local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp then
+            toast("No character found!", "x")
+            return
+        end
+
+        local survivors = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= plr and p.Team and p.Team.Name == "Survivors" then
+                local pHrp = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                local pHum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+                if pHrp and pHum and pHum.Health > 0 then
+                    table.insert(survivors, { player = p, hrp = pHrp })
+                end
+            end
+        end
+
+        if #survivors == 0 then
+            toast("No Survivors found!", "alert-triangle")
+            return
+        end
+
+        local pick = survivors[math.random(#survivors)]
+        hrp.CFrame = pick.hrp.CFrame * CFrame.new(0, 0, -2)
+        toast("Teleported to " .. pick.player.Name .. "!", "zap")
+        print("Bear [Alpha] Hub!: Teleported to " .. pick.player.Name .. "✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Kill Survivors",
+    Callback = function()
+        if not isBear() then return end
+        orbitKillSurvivors(isBear)
+        print("Bear [Alpha] Hub!: Kill Survivors Executed✔")
+    end,
+})
+
+Tab = Window:CreateTab("Survivors", "person-standing")
+
+Tab:CreateToggle({
+    Name = "Bear Distance Alert",
+    CurrentValue = false,
+    Flag = "ToggleBearAlert",
+    Callback = function(Value)
+        local ALERT_DISTANCE = 40
+
+        if Value then
+            getgenv().BearAlertActive = true
+            task.spawn(function()
+                while getgenv().BearAlertActive do
+                    task.wait(0.5)
+
+                    if plr.Team and plr.Team.Name == "Bear" then continue end
+
+                    local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                    if not hrp then continue end
+
+                    for _, p in ipairs(Players:GetPlayers()) do
+                        if p ~= plr and p.Team and p.Team.Name == "Bear" then
+                            local bHrp = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                            if bHrp and (hrp.Position - bHrp.Position).Magnitude <= ALERT_DISTANCE and not getgenv().BearAlertSoundPlaying then
+                                getgenv().BearAlertSoundPlaying = true
+                                local sound = Instance.new("Sound")
+                                sound.SoundId = "rbxassetid://9120386436"
+                                sound.Volume = 2
+                                sound.Parent = game:GetService("SoundService")
+                                sound:Play()
+                                sound.Ended:Connect(function()
+                                    sound:Destroy()
+                                    getgenv().BearAlertSoundPlaying = false
+                                end)
+                            end
+                        end
+                    end
+                end
+            end)
+            print("Bear [Alpha] Hub!: Bear Distance Alert Activated✔")
+        else
+            getgenv().BearAlertActive = false
+            getgenv().BearAlertSoundPlaying = false
+            print("Bear [Alpha] Hub!: Bear Distance Alert Deactivated✔")
+        end
+    end,
+})
+
+Tab:CreateToggle({
+    Name = "Bear Radar HUD",
+    CurrentValue = false,
+    Flag = "ToggleBearRadar",
+    Callback = function(on)
+        if getgenv().BearRadarConn then
+            getgenv().BearRadarConn:Disconnect()
+            getgenv().BearRadarConn = nil
+        end
+        local old = plr.PlayerGui:FindFirstChild("BearRadarHUD")
+        if old then old:Destroy() end
+        if not on then return end
+
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "BearRadarHUD"
+        gui.ResetOnSpawn = false
+        gui.DisplayOrder = 997
+        gui.Parent = plr.PlayerGui
+
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.new(0, 170, 0, 28)
+        label.Position = UDim2.new(0.5, -85, 0, 8)
+        label.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+        label.BackgroundTransparency = 0.35
+        label.Font = Enum.Font.GothamBold
+        label.TextSize = 14
+        label.TextColor3 = Color3.fromRGB(255, 255, 255)
+        label.Text = "Bear: --"
+        label.Parent = gui
+        Instance.new("UICorner", label).CornerRadius = UDim.new(0, 8)
+
+        local acc = 0
+        getgenv().BearRadarConn = RunService.Heartbeat:Connect(function(dt)
+            acc += dt
+            if acc < 0.1 then return end
+            acc = 0
+
+            local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+
+            local closest = math.huge
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= plr and p.Team and p.Team.Name == "Bear" then
+                    local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                    if r then closest = math.min(closest, (r.Position - hrp.Position).Magnitude) end
+                end
+            end
+
+            if closest == math.huge then
+                label.Text = "Bear: none"
+                label.TextColor3 = Color3.fromRGB(180, 180, 180)
+            else
+                label.Text = ("Bear: %d studs"):format(closest)
+                label.TextColor3 = closest < 26 and Color3.fromRGB(255, 70, 70)
+                    or closest < 40 and Color3.fromRGB(255, 220, 80)
+                    or Color3.fromRGB(100, 255, 120)
+            end
+        end)
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Infinite Stamina",
+    Callback = function()
+        if getgenv().BearHub_StaminaLoaded then
+            toast("Infinite Stamina is already active!", "alert-circle")
+            return
+        end
+
+        local function unlock(tbl)
+            if type(tbl) ~= "table" then return end
+            pcall(function() if setreadonly then setreadonly(tbl, false) end end)
+            pcall(function() if make_writeable then make_writeable(tbl) end end)
+            pcall(function()
+                local mt = getrawmetatable and getrawmetatable(tbl)
+                if mt and setreadonly then setreadonly(mt, false) end
+            end)
+        end
+
+        local function safeSet(tbl, key, val)
+            unlock(tbl)
+            local ok = pcall(function() tbl[key] = val end)
+            if not ok and rawset then pcall(function() rawset(tbl, key, val) end) end
+        end
+
+        local SurvivorController
+        pcall(function()
+            SurvivorController = require(ReplicatedStorage.Client.Game.SurvivorController)
+        end)
+
+        if not SurvivorController then
+            toast("Failed to load SurvivorController!", "x", 4)
+            return
+        end
+
+        local function patchCurrentMode()
+            unlock(SurvivorController)
+            local stats = SurvivorController.SprintStats
+            if stats then
+                unlock(stats)
+                safeSet(stats, "Stamina", NumberRange.new(777, 777))
+                safeSet(stats, "Increments", { [true] = 0, [false] = 777 })
+                safeSet(stats, "Rates", { [true] = 0.1, [false] = 0.1 })
+
+                if stats.Speed then
+                    local currentMin = stats.Speed.Min or 16
+                    local currentMax = math.max(stats.Speed.Max or 27, 27)
+                    safeSet(stats, "Speed", NumberRange.new(currentMin, currentMax))
+                end
+            end
+        end
+
+        pcall(function()
+            if SurvivorController.GameModeChanged then
+                SurvivorController.GameModeChanged:Connect(function(newMode)
+                    task.wait(0.1)
+                    patchCurrentMode()
+                    print("[Bear Hub] Gamemode changed to: " .. tostring(newMode) .. " - Re-applied 777 Sprint!")
+                end)
+            end
+        end)
+
+        patchCurrentMode()
+
+        task.spawn(function()
+            while task.wait(0.1) do
+                pcall(function()
+                    if SurvivorController.Current then
+                        safeSet(SurvivorController.Current, "Value", 777)
+                    end
+                    safeSet(SurvivorController, "CanSprint", true)
+
+                    local stats = SurvivorController.SprintStats
+                    if stats and stats.Increments and stats.Increments[true] ~= 0 then
+                        patchCurrentMode()
+                    end
+                end)
+            end
+        end)
+
+        local rainbowConnection = nil
+
+        local function setupRainbowUI()
+            if rainbowConnection then
+                rainbowConnection:Disconnect()
+                rainbowConnection = nil
+            end
+
+            local playerGui = plr:WaitForChild("PlayerGui", 5)
+            if not playerGui then return end
+
+            local inGameDisplay = playerGui:FindFirstChild("InGameDisplay", true)
+            local statBars = inGameDisplay and inGameDisplay:FindFirstChild("StatBars")
+            if not statBars then return end
+
+            local staminaBar = statBars:FindFirstChild("Sprint") or statBars:FindFirstChild("Stamina") or statBars:FindFirstChild("Bar")
+            local staminaText = statBars:FindFirstChild("SprintText") or statBars:FindFirstChild("StaminaText") or statBars:FindFirstChild("Amount")
+
+            local hue = 0
+            rainbowConnection = RunService.RenderStepped:Connect(function(dt)
+                hue = (hue + dt * 0.35) % 1
+                local rainbowColor = Color3.fromHSV(hue, 0.9, 1)
+
+                if staminaBar then
+                    if staminaBar:IsA("Frame") then
+                        staminaBar.BackgroundColor3 = rainbowColor
+                    elseif staminaBar:IsA("ImageLabel") or staminaBar:IsA("ImageButton") then
+                        staminaBar.ImageColor3 = rainbowColor
+                        staminaBar.BackgroundColor3 = rainbowColor
+                    end
+
+                    for _, child in ipairs(staminaBar:GetDescendants()) do
+                        if child:IsA("Frame") then
+                            child.BackgroundColor3 = rainbowColor
+                        elseif child:IsA("ImageLabel") or child:IsA("ImageButton") then
+                            child.ImageColor3 = rainbowColor
+                        end
+                    end
+                end
+
+                if staminaText and staminaText:IsA("TextLabel") then
+                    staminaText.Text = "777 / 777"
+                    staminaText.TextColor3 = rainbowColor
+                end
+            end)
+        end
+
+        setupRainbowUI()
+        plr.CharacterAdded:Connect(function()
+            task.wait(1)
+            setupRainbowUI()
+            patchCurrentMode()
+        end)
+
+        getgenv().BearHub_StaminaLoaded = true
+
+        toast("HOLD UP WAI', I JUST HIT THE JACKPOOOOTTTT! AY AY AY AY AY AY", "zap", 5)
+        print("Bear [Alpha] Hub!: Infinite Stamina Dynamic Hook Loaded ✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Auto Sprint (useful for juking, use it with inf stamina)",
+    Callback = function()
+        if plr.PlayerGui:FindFirstChild("AutoSprintGui") then return end
+
+        local BEAR_SPRINT_DIST = 25.8
+        local BEAR_STOP_DIST = 26
+
+        getgenv().AutoSprintActive = false
+        local sprintFunc, releaseFunc, heartbeat = nil, nil, nil
+        local isSprinting = false
+
+        local function grabSprintConnections()
+            local button = plr.PlayerGui:FindFirstChild("Sprint_MOBILE", true)
+            if button then
+                local downConns = getconnections(button.MouseButton1Down)
+                local upConns = getconnections(button.MouseButton1Up)
+                if #downConns > 0 then
+                    sprintFunc = downConns[1].Function
+                    releaseFunc = upConns[1] and upConns[1].Function or nil
+                    return true
+                end
+            end
+            sprintFunc = function() Input.key(Enum.KeyCode.LeftShift, true) end
+            releaseFunc = function() Input.key(Enum.KeyCode.LeftShift, false) end
+            return true
+        end
+
+        local function startSprint()
+            if isSprinting or not sprintFunc then return end
+            isSprinting = true
+            pcall(sprintFunc)
+        end
+
+        local function stopSprint()
+            if not isSprinting then return end
+            isSprinting = false
+            if releaseFunc then pcall(releaseFunc) end
+        end
+
+        local function getBearDistance()
+            local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp then return math.huge end
+
+            local closest = math.huge
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= plr and p.Team and p.Team.Name == "Bear" then
+                    local pHRP = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                    if pHRP then closest = math.min(closest, (hrp.Position - pHRP.Position).Magnitude) end
+                end
+            end
+            return closest
+        end
+
+        local function isOnBearTeam()
+            return plr.Team ~= nil and plr.Team.Name == "Bear"
+        end
+
+        local function startAutoSprint()
+            grabSprintConnections()
+            getgenv().AutoSprintActive = true
+
+            if heartbeat then heartbeat:Disconnect() end
+            heartbeat = RunService.Heartbeat:Connect(function()
+                if not getgenv().AutoSprintActive then return end
+                if isOnBearTeam() then
+                    stopSprint()
+                    return
+                end
+
+                local dist = getBearDistance()
+                if dist <= BEAR_SPRINT_DIST then
+                    startSprint()
+                elseif dist >= BEAR_STOP_DIST then
+                    stopSprint()
+                end
+            end)
+
+            print("Bear [Alpha] Hub!: Auto Sprint Started✔")
+        end
+
+        local function stopAutoSprint()
+            getgenv().AutoSprintActive = false
+            stopSprint()
+            if heartbeat then heartbeat:Disconnect(); heartbeat = nil end
+            print("Bear [Alpha] Hub!: Auto Sprint Stopped✔")
+        end
+
+        local screenGui = Instance.new("ScreenGui")
+        screenGui.Name = "AutoSprintGui"
+        screenGui.ResetOnSpawn = false
+        screenGui.DisplayOrder = 998
+        screenGui.IgnoreGuiInset = true
+        screenGui.Parent = plr.PlayerGui
+
+        local mainFrame = Instance.new("Frame")
+        mainFrame.Name = "MainFrame"
+        mainFrame.Size = UDim2.new(0, 220, 0, 140)
+        mainFrame.Position = UDim2.new(0.5, -110, 0.1, 0)
+        mainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+        mainFrame.BorderSizePixel = 0
+        mainFrame.Active = true
+        mainFrame.Parent = screenGui
+        Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+        makeDraggable(mainFrame)
+
+        local titleBar = Instance.new("Frame")
+        titleBar.Size = UDim2.new(1, 0, 0, 35)
+        titleBar.BackgroundColor3 = Color3.fromRGB(15, 15, 25)
+        titleBar.BorderSizePixel = 0
+        titleBar.Parent = mainFrame
+        Instance.new("UICorner", titleBar).CornerRadius = UDim.new(0, 10)
+
+        local titleLabel = Instance.new("TextLabel")
+        titleLabel.Size = UDim2.new(1, -40, 1, 0)
+        titleLabel.Position = UDim2.new(0, 10, 0, 0)
+        titleLabel.BackgroundTransparency = 1
+        titleLabel.Text = "Auto Sprint"
+        titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        titleLabel.TextSize = 14
+        titleLabel.Font = Enum.Font.GothamBold
+        titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+        titleLabel.Parent = titleBar
+
+        local minimizeBtn = Instance.new("TextButton")
+        minimizeBtn.Size = UDim2.new(0, 28, 0, 28)
+        minimizeBtn.Position = UDim2.new(1, -32, 0, 4)
+        minimizeBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 60)
+        minimizeBtn.Text = "-"
+        minimizeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        minimizeBtn.TextSize = 18
+        minimizeBtn.Font = Enum.Font.GothamBold
+        minimizeBtn.Parent = titleBar
+        Instance.new("UICorner", minimizeBtn).CornerRadius = UDim.new(0, 6)
+
+        local contentFrame = Instance.new("Frame")
+        contentFrame.Size = UDim2.new(1, -20, 1, -45)
+        contentFrame.Position = UDim2.new(0, 10, 0, 40)
+        contentFrame.BackgroundTransparency = 1
+        contentFrame.Parent = mainFrame
+
+        local statusLabel = Instance.new("TextLabel")
+        statusLabel.Size = UDim2.new(1, 0, 0, 20)
+        statusLabel.BackgroundTransparency = 1
+        statusLabel.Text = "Status: Idle"
+        statusLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+        statusLabel.TextSize = 12
+        statusLabel.Font = Enum.Font.Gotham
+        statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+        statusLabel.Parent = contentFrame
+
+        local startBtn = Instance.new("TextButton")
+        startBtn.Size = UDim2.new(0.47, 0, 0, 35)
+        startBtn.Position = UDim2.new(0, 0, 0, 25)
+        startBtn.BackgroundColor3 = Color3.fromRGB(50, 160, 80)
+        startBtn.Text = "Start"
+        startBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        startBtn.TextSize = 14
+        startBtn.Font = Enum.Font.GothamBold
+        startBtn.Parent = contentFrame
+        Instance.new("UICorner", startBtn).CornerRadius = UDim.new(0, 8)
+
+        local stopBtn = Instance.new("TextButton")
+        stopBtn.Size = UDim2.new(0.47, 0, 0, 35)
+        stopBtn.Position = UDim2.new(0.53, 0, 0, 25)
+        stopBtn.BackgroundColor3 = Color3.fromRGB(160, 50, 50)
+        stopBtn.Text = "Stop"
+        stopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        stopBtn.TextSize = 14
+        stopBtn.Font = Enum.Font.GothamBold
+        stopBtn.Parent = contentFrame
+        Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 8)
+
+        local function updateButtons()
+            local onBear = isOnBearTeam()
+            startBtn.BackgroundColor3 = onBear and Color3.fromRGB(80, 80, 80) or Color3.fromRGB(50, 160, 80)
+            stopBtn.BackgroundColor3 = onBear and Color3.fromRGB(80, 80, 80) or Color3.fromRGB(160, 50, 50)
+            if onBear then
+                statusLabel.Text = "Status: Bear team"
+                statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+            end
+        end
+
+        startBtn.MouseButton1Click:Connect(function()
+            if isOnBearTeam() then return end
+            startAutoSprint()
+            statusLabel.Text = "Status: Active ✔"
+            statusLabel.TextColor3 = Color3.fromRGB(80, 255, 80)
+        end)
+
+        stopBtn.MouseButton1Click:Connect(function()
+            if isOnBearTeam() then return end
+            stopAutoSprint()
+            statusLabel.Text = "Status: Stopped"
+            statusLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+        end)
+
+        local minimized = false
+        minimizeBtn.MouseButton1Click:Connect(function()
+            minimized = not minimized
+            contentFrame.Visible = not minimized
+            mainFrame.Size = minimized and UDim2.new(0, 220, 0, 40) or UDim2.new(0, 220, 0, 140)
+            minimizeBtn.Text = minimized and "+" or "-"
+        end)
+
+        plr:GetPropertyChangedSignal("Team"):Connect(function()
+            updateButtons()
+            if isOnBearTeam() and getgenv().AutoSprintActive then
+                stopAutoSprint()
+                statusLabel.Text = "Status: Bear team"
+                statusLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+            end
+        end)
+
+        plr.CharacterAdded:Connect(function()
+            isSprinting = false
+            sprintFunc = nil
+            releaseFunc = nil
+            if getgenv().AutoSprintActive then grabSprintConnections() end
+        end)
+
+        updateButtons()
+        print("Bear [Alpha] Hub!: Auto Sprint GUI Loaded✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Auto Win (useful for farming)",
+    Callback = function()
+        local char = plr.Character or plr.CharacterAdded:Wait()
+        local hrp = char:WaitForChild("HumanoidRootPart")
+
+        local baseplateName = "AutoWinplate"
+        local existingPlate = workspace:FindFirstChild(baseplateName)
+
+        if not existingPlate then
+            local baseplate = Instance.new("Part")
+            baseplate.Name = baseplateName
+            baseplate.Size = Vector3.new(6767, 455, 6969)
+            baseplate.Anchored = true
+            baseplate.CanCollide = true
+            baseplate.TopSurface = Enum.SurfaceType.Smooth
+            baseplate.BottomSurface = Enum.SurfaceType.Smooth
+            baseplate.BrickColor = BrickColor.new("Bright yellow")
+            baseplate.Transparency = 0.2
+            baseplate.Material = Enum.Material.Neon
+            baseplate.Position = hrp.Position + Vector3.new(696969, 0, 0) + Vector3.new(0, baseplate.Size.Y / 2, 0)
+            baseplate.Parent = workspace
+            existingPlate = baseplate
+
+            local support = Instance.new("Part")
+            support.Name = baseplateName .. "_Support"
+            support.Size = Vector3.new(6767, 1, 6969)
+            support.Anchored = true
+            support.CanCollide = false
+            support.Transparency = 1
+            support.Position = Vector3.new(baseplate.Position.X, baseplate.Position.Y - baseplate.Size.Y / 2 - 0.5, baseplate.Position.Z)
+            support.Parent = baseplate
+
+            local light = Instance.new("PointLight")
+            light.Range = 1000
+            light.Brightness = 5
+            light.Color = Color3.fromRGB(255, 255, 100)
+            light.Parent = baseplate
+        end
+
+        hrp.CFrame = CFrame.new(
+            existingPlate.Position.X,
+            existingPlate.Position.Y + existingPlate.Size.Y / 2 + 7,
+            existingPlate.Position.Z
+        )
+        print("Bear [Alpha] Hub!: Auto Win Executed✔")
+    end,
+})
+
+Tab = Window:CreateTab("Get Badges", "award")
+
+Tab:CreateButton({
+    Name = "HELPING HAND Badge",
+    Callback = function()
+        local character = plr.Character or plr.CharacterAdded:Wait()
+        local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+
+        local targetPart = workspace:WaitForChild("Lobby")
+            :WaitForChild("Map")
+            :WaitForChild("Important")
+            :WaitForChild("AstrobearQuest")
+            :WaitForChild("PASSBadge")
+
+        humanoidRootPart.CFrame = targetPart.CFrame + Vector3.new(0, 3, 0)
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Looking for closure. Badge",
+    Callback = function()
+        local character = plr.Character or plr.CharacterAdded:Wait()
+        local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+
+        local WAIT_AND_TP = 1
+
+        local function teleportTo(part)
+            if not part then return end
+            local cf = part:IsA("BasePart") and part.CFrame or part:GetPivot()
+            humanoidRootPart.CFrame = cf + Vector3.new(0, 3, 0)
+            task.wait(WAIT_AND_TP)
+        end
+
+        local function clickButton(buttonObj)
+            teleportTo(buttonObj)
+            local cd = buttonObj:FindFirstChildWhichIsA("ClickDetector", true)
+            local pp = buttonObj:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if cd and fireclickdetector then
+                fireclickdetector(cd)
+            elseif pp and fireproximityprompt then
+                fireproximityprompt(pp)
+            else
+                warn("Bear [Alpha] Hub!: no ClickDetector or ProximityPrompt found on Button")
+            end
+        end
+
+        local map = workspace:WaitForChild("Map")
+        local key1 = map:WaitForChild("Key1"):WaitForChild("Handle")
+        local door1 = map:WaitForChild("Locked_1"):WaitForChild("Door")
+        local key2 = map:WaitForChild("Key2"):WaitForChild("Handle")
+        local door2 = map:WaitForChild("Locked_2"):WaitForChild("Door")
+        local button = map:WaitForChild("Button")
+        local badgey = map:WaitForChild("Badgey")
+
+        teleportTo(key1)
+        teleportTo(door1)
+        teleportTo(key2)
+        teleportTo(door2)
+        clickButton(button)
+        teleportTo(badgey)
+    end,
+})
+
+Tab = Window:CreateTab("Custom Songs", "music")
+
+Tab:CreateSection("Custom Music Loader")
+
+Tab:CreateLabel("How to use: Go inside your exploit workspace folder and create a folder named 'Music' (Exactly like that or it wont work). Put your music files here.", "activity")
+Tab:CreateLabel("Do not forget to put the full music file name with extension! Example: song.mp3", "file")
+
+local function getMusic()
+    return workspace:FindFirstChild("Music")
+end
+
+Tab:CreateButton({
+    Name = "Remove Ambient Reverb",
+    Callback = function()
+        game:GetService("SoundService").AmbientReverb = Enum.ReverbType.NoReverb
+        print("Bear [Alpha] Hub!: Ambient Reverb Removed✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Add Default Ambient Reverb",
+    Callback = function()
+        game:GetService("SoundService").AmbientReverb = Enum.ReverbType.Hangar
+        print("Bear [Alpha] Hub!: Ambient Reverb Added✔")
+    end,
+})
+
+Tab:CreateButton({
+    Name = "Mute Game Music [Temporary]",
+    Callback = function()
+        local M = getMusic()
+        if not M then return end
+        M.SoundId = "rbxassetid://"
+        M.PlaybackSpeed = 1
+        M.TimePosition = 0
+        M.Playing = true
+        M.Looped = true
+        toast("Music Muted✔", "volume-off", 2)
+    end,
+})
+
+Tab:CreateSlider({
+    Name = "Music Volume",
+    Range = { 0, 2 },
+    Increment = 0.1,
+    Suffix = "Volume",
+    CurrentValue = 1,
+    Flag = "SliderVolume",
+    Callback = function(v)
+        local M = getMusic()
+        if M then M.Volume = v end
+    end,
+})
+
+Tab:CreateInput({
+    Name = "Enter Song File Name",
+    PlaceholderText = "song.mp3/wav/ogg",
+    RemoveTextAfterFocusLost = false,
+    Callback = function(text)
+        local sound = getMusic()
+        if not sound then
+            warn("Music object not found in Workspace!")
+            return
+        end
+
+        if not isfolder("Music") then
+            warn("Folder not found: Music")
+            return
+        end
+
+        local filePath = "Music/" .. text
+        if isfile(filePath) then
+            sound.SoundId = getcustomasset(filePath)
+            sound.Volume = 1
+            sound.TimePosition = 0
+            sound:Play()
+            print("Playing: " .. filePath)
+            toast("Custom Music Loaded✔", "music", 2)
+        else
+            warn("File not found: " .. filePath)
+        end
+    end,
+})
+
+Tab:CreateSection("Sound Effects (SFX) Settings")
+
+Tab:CreateInput({
+    Name = "Playback Speed (Input)",
+    CurrentValue = "",
+    PlaceholderText = "1",
+    RemoveTextAfterFocusLost = false,
+    Flag = "InputPlaybackSpeed",
+    Callback = function(Text)
+        local M = getMusic()
+        local n = tonumber(Text)
+        if M and n then M.PlaybackSpeed = math.clamp(n, 0, 12) end
+    end,
+})
+
+Tab:CreateSlider({
+    Name = "Playback Speed (Slider)",
+    Range = { 0, 12 },
+    Increment = 0.01,
+    Suffix = "Amount",
+    CurrentValue = 1,
+    Flag = "SliderPlaybackSpeed",
+    Callback = function(v)
+        local M = getMusic()
+        if M then M.PlaybackSpeed = v end
+    end,
+})
+
+local function musicFx(className)
+    local m = getMusic()
+    if not m then return nil end
+    local fx = m:FindFirstChildOfClass(className)
+    if not fx then
+        fx = Instance.new(className)
+        fx.Parent = m
+    end
+    return fx
+end
+
+Tab:CreateSlider({
+    Name = "Bass",
+    Range = { -80, 10 },
+    Increment = 1,
+    Suffix = "dB",
+    CurrentValue = 0,
+    Flag = "EqLow",
+    Callback = function(v)
+        local fx = musicFx("EqualizerSoundEffect")
+        if fx then fx.LowGain = v end
+    end,
+})
+
+Tab:CreateSlider({
+    Name = "Mids",
+    Range = { -80, 10 },
+    Increment = 1,
+    Suffix = "dB",
+    CurrentValue = 0,
+    Flag = "EqMid",
+    Callback = function(v)
+        local fx = musicFx("EqualizerSoundEffect")
+        if fx then fx.MidGain = v end
+    end,
+})
+
+Tab:CreateSlider({
+    Name = "Treble",
+    Range = { -80, 10 },
+    Increment = 1,
+    Suffix = "dB",
+    CurrentValue = 0,
+    Flag = "EqHigh",
+    Callback = function(v)
+        local fx = musicFx("EqualizerSoundEffect")
+        if fx then fx.HighGain = v end
+    end,
+})
+
+Tab:CreateToggle({
+    Name = "Music Reverb",
+    CurrentValue = false,
+    Flag = "ToggleMusicReverb",
+    Callback = function(on)
+        local fx = musicFx("ReverbSoundEffect")
+        if fx then fx.Enabled = on end
+    end,
+})
+
+Tab:CreateSlider({
+    Name = "Reverb Decay",
+    Range = { 0.1, 10 },
+    Increment = 0.1,
+    Suffix = "s",
+    CurrentValue = 1.5,
+    Flag = "ReverbDecay",
+    Callback = function(v)
+        local fx = musicFx("ReverbSoundEffect")
+        if fx then
+            fx.DecayTime = v
+            fx.WetLevel = -6
+            fx.DryLevel = 0
+        end
+    end,
+})
+
+Tab:CreateDivider()
+
+Tab:CreateSection("Visualizers")
+
+local fovVizConn = nil
+
+Tab:CreateToggle({
+    Name = "FOV Music Visualizer",
+    CurrentValue = false,
+    Flag = "ToggleFovViz",
+    Callback = function(on)
+        local cam = workspace.CurrentCamera
+        if fovVizConn then
+            fovVizConn:Disconnect()
+            fovVizConn = nil
+        end
+        local fovFlag = Rayfield.Flags["fovy"]
+        local base = fovFlag and fovFlag.CurrentValue or 70
+        if not on then
+            cam.FieldOfView = base
+            return
+        end
+        local smooth = 0
+        fovVizConn = RunService.RenderStepped:Connect(function(dt)
+            local m = getMusic()
+            if not m then return end
+            local target = math.clamp(m.PlaybackLoudness / 35, 0, 35)
+            smooth += (target - smooth) * math.min(1, dt * 12)
+            cam.FieldOfView = math.min(120, base + smooth)
+        end)
+    end,
+})
+
+Rayfield:LoadConfiguration()
